@@ -53,7 +53,7 @@ void move_and_animate_run(int move_dir, int& anim_state, int& facing, int& frame
 		if (anim_state != 1)
 		{
 			anim_state = 1;
-			frame_index = 10;
+			frame_index = 1;
 			frame_tick = 0;
 		}
 		break;
@@ -64,7 +64,7 @@ void move_and_animate_run(int move_dir, int& anim_state, int& facing, int& frame
 		if (anim_state != 1)
 		{
 			anim_state = 1;
-			frame_index = 10;
+			frame_index = 1;
 			frame_tick = 0;
 		}
 		break;
@@ -84,9 +84,9 @@ void move_and_animate_run(int move_dir, int& anim_state, int& facing, int& frame
 		{
 			frame_tick = 0;
 			frame_index++;
-			if (frame_index > 19)
+			if (frame_index > 5)
 			{
-				frame_index = 10;
+				frame_index = 1;
 			}
 		}
 		break;
@@ -108,7 +108,7 @@ void move_and_animate_crouch(int move_dir, int& anim_state, int& facing, int& fr
 		if (anim_state != 3)
 		{
 			anim_state = 3;
-			frame_index = 21;
+			frame_index = 8;
 			frame_tick = 0;
 		}
 		break;
@@ -119,7 +119,7 @@ void move_and_animate_crouch(int move_dir, int& anim_state, int& facing, int& fr
 		if (anim_state != 3)
 		{
 			anim_state = 3;
-			frame_index = 21;
+			frame_index = 8;
 			frame_tick = 0;
 		}
 		break;
@@ -128,7 +128,7 @@ void move_and_animate_crouch(int move_dir, int& anim_state, int& facing, int& fr
 		if (anim_state != 2)
 		{
 			anim_state = 2;
-			frame_index = 20;
+			frame_index = 6;
 			frame_tick = 0;
 		}
 		break;
@@ -142,15 +142,15 @@ void move_and_animate_crouch(int move_dir, int& anim_state, int& facing, int& fr
 		{
 			frame_tick = 0;
 			frame_index++;
-			if (frame_index > 28)
+			if (frame_index > 12)
 			{
-				frame_index = 21;
+				frame_index = 9;
 			}
 		}
 		break;
 
 	default:
-		frame_index = 20;
+		frame_index = 6;
 		break;
 	}
 }
@@ -390,15 +390,16 @@ int main()
 		player_gravity(lvl, offset_y, velocityY, onGround, gravity, terminal_Velocity, player_x, player_y, cell_size, PlayerHeight, PlayerWidth, height, width);
 
 		PlayerSprite.setTexture(spriteFrames[frame_index], true);
+		float sprite_y = player_y + PlayerHeight - spriteFrames[frame_index].getSize().y * base_scale_y;
 		if (facing == -1)
 		{
 			PlayerSprite.setScale(-base_scale_x, base_scale_y);
-			PlayerSprite.setPosition(player_x + PlayerWidth, player_y);
+			PlayerSprite.setPosition(player_x + PlayerWidth, sprite_y);
 		}
 		else
 		{
 			PlayerSprite.setScale(base_scale_x, base_scale_y);
-			PlayerSprite.setPosition(player_x, player_y);
+			PlayerSprite.setPosition(player_x, sprite_y);
 		}
 		window.draw(PlayerSprite);
 
