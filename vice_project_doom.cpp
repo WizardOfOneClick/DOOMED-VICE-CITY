@@ -178,7 +178,7 @@ bool is_block(float x, float y, int cell_size, int height, int width, char** lvl
 	return lvl[row][col] == '#';
 }
 
-void display_level(RenderWindow& window, char** lvl, Texture& bgTex, Sprite& bgSprite, Texture& blockTexture, Sprite& blockSprite, const int height, const int width, const int cell_size)
+void display_level(RenderWindow& window, char** lvl, Texture& bgTex, Sprite& bgSprite, Texture& blockTexture, Sprite& blockSprite, const int height, const int width, const int cell_size, const int hud_height)
 {
 	window.draw(bgSprite);
 
@@ -188,7 +188,7 @@ void display_level(RenderWindow& window, char** lvl, Texture& bgTex, Sprite& bgS
 		{
 			if (lvl[i][j] == '#')
 			{
-				blockSprite.setPosition(j * cell_size, i * cell_size);
+				blockSprite.setPosition(j * cell_size, i * cell_size + hud_height);
 				window.draw(blockSprite);
 			}
 		}
@@ -235,9 +235,24 @@ int main()
 
 	// level specifics
 	const int cell_size = 64;
-	const int height = 14;
+	const int hud_height = 64;
+	const int height = 13;
 	const int width = 18;
 	char** lvl;
+
+	Font hudFont;
+	if (!hudFont.loadFromFile("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"))
+	{
+		cerr << "Failed to load the HUD font." << endl;
+		return 1;
+	}
+
+	Text scoreboard;
+	scoreboard.setFont(hudFont);
+	scoreboard.setString("HEALTH:          COINS:          TIME:");
+	scoreboard.setCharacterSize(22);
+	scoreboard.setFillColor(Color::White);
+	scoreboard.setPosition(24, 16);
 
 	// level and background textures and sprites
 	Texture bgTex;
@@ -314,7 +329,7 @@ int main()
 	for (int j = 0; j < width; j += 1)
 	{
 		// for bottom row fill with blocks
-		lvl[13][j] = '#';
+		lvl[height - 1][j] = '#';
 	}
 
 	Event ev;
@@ -394,12 +409,12 @@ int main()
 
 		window.clear();
 
-		display_level(window, lvl, bgTex, bgSprite, blockTexture, blockSprite, height, width, cell_size);
+		display_level(window, lvl, bgTex, bgSprite, blockTexture, blockSprite, height, width, cell_size, hud_height);
 		player_gravity(lvl, offset_y, velocityY, onGround, gravity, terminal_Velocity, player_x, player_y, cell_size, PlayerHeight, PlayerWidth, height, width);
 		show_jump(onGround, frame_index);
 
 		PlayerSprite.setTexture(spriteFrames[frame_index], true);
-		float sprite_y = player_y + PlayerHeight - spriteFrames[frame_index].getSize().y * base_scale_y;
+		float sprite_y = player_y + PlayerHeight - spriteFrames[frame_index].getSize().y * base_scale_y + hud_height;
 		if (facing == -1)
 		{
 			PlayerSprite.setScale(-base_scale_x, base_scale_y);
@@ -411,6 +426,7 @@ int main()
 			PlayerSprite.setPosition(player_x, sprite_y);
 		}
 		window.draw(PlayerSprite);
+		window.draw(scoreboard);
 
 		window.display();
 	}
