@@ -163,22 +163,92 @@ void show_jump(bool onGround, int& frame_index)
 	}
 }
 
-// Checks for tile #.
+// Checks for solid tiles ('#' = block, 'S' = steel block) using grid coordinates (x, y relative to level area).
 bool is_block(float x, float y, int cell_size, int height, int width, char** lvl)
 {
-	// so that player doesn't go outside the screen.
 	if (x < 0 || y < 0) return true;
 
-	// converting x and y to row and column
 	int col = (int)x / cell_size;
 	int row = (int)y / cell_size;
-	// Validation for row and column to be within the level bounds
 	if (row < 0 || row >= height || col < 0 || col >= width) return false;
-	// if true, then the player is on a block, otherwise not.
-	return lvl[row][col] == '#';
+
+	return (lvl[row][col] == '#' || lvl[row][col] == 'S');
 }
 
-void display_level(RenderWindow& window, char** lvl, Texture& bgTex, Sprite& bgSprite, Texture& blockTexture, Sprite& blockSprite, const int height, const int width, const int cell_size, const int hud_height)
+bool place_steel_route_backtracking(char** lvl, int column, int previous_row, int end_column,
+	const int minimum_row, const int maximum_row, const int cell_size, const int player_width,
+	const float max_jump_height, const float max_jump_distance)
+{
+	// Reaching the final column means every platform in the route was placed successfully.
+	if (column < end_column)
+	{
+		return true;
+	}
+
+	// Use a repeatable formula for the preferred height, then try nearby rows as alternatives.
+	int row_count = maximum_row - minimum_row + 1;
+	int formula_row = minimum_row + (column * 5 + column / 3) % row_count;
+	int candidates[3] = { formula_row, formula_row - 1, formula_row + 1 };
+	int horizontal_gap = cell_size - player_width;
+	if (horizontal_gap < 0) horizontal_gap = 0;
+
+	for (int i = 0; i < 3; i++)
+	{
+		int row = candidates[i];
+		if (row < minimum_row || row > maximum_row) continue;
+
+		bool duplicate = false;
+		for (int j = 0; j < i; j++)
+		{
+			if (candidates[j] == row) duplicate = true;
+		}
+		if (duplicate) continue;
+
+		// Reject steps that are too high to jump to, too far away, or lack headroom.
+		float rise = (previous_row - row) * cell_size;
+		if (rise > max_jump_height || horizontal_gap > max_jump_distance) continue;
+		if (lvl[row][column] != ' ' || lvl[row - 1][column] != ' ' || lvl[row - 2][column] != ' ')
+		{
+			continue;
+		}
+
+		lvl[row][column] = 'S';
+		// Continue toward the end; undo this tile if the remaining route cannot be completed.
+		if (column == end_column ||
+			place_steel_route_backtracking(lvl, column - 1, row, end_column,
+				minimum_row, maximum_row, cell_size, player_width, max_jump_height, max_jump_distance))
+		{
+			return true;
+		}
+		lvl[row][column] = ' ';
+	}
+
+	return false;
+}
+
+bool player_hits_block(char** lvl, float player_x, float player_y, int cell_size, int hud_height,
+	int player_height, int player_width, int height, int width)
+{
+	// Check several points along both sides so horizontal movement cannot enter a solid tile.
+	float left_x = player_x + 1;
+	float right_x = player_x + player_width - 1;
+	float top_y = player_y + 1 - hud_height;
+	// The player starts above the level area, so clamp this sample to its first row.
+	if (top_y < 0) top_y = 0;
+	float middle_y = player_y + player_height / 2 - hud_height;
+	float bottom_y = player_y + player_height - 1 - hud_height;
+
+	return is_block(left_x, top_y, cell_size, height, width, lvl) ||
+		is_block(left_x, middle_y, cell_size, height, width, lvl) ||
+		is_block(left_x, bottom_y, cell_size, height, width, lvl) ||
+		is_block(right_x, top_y, cell_size, height, width, lvl) ||
+		is_block(right_x, middle_y, cell_size, height, width, lvl) ||
+		is_block(right_x, bottom_y, cell_size, height, width, lvl);
+}
+
+void display_level(RenderWindow& window, char** lvl, Texture& bgTex, Sprite& bgSprite,
+	Texture& blockTexture, Sprite& blockSprite, Texture& steelTexture, Sprite& steelSprite,
+	const int height, const int width, const int cell_size, const int hud_height)
 {
 	window.draw(bgSprite);
 
@@ -191,40 +261,83 @@ void display_level(RenderWindow& window, char** lvl, Texture& bgTex, Sprite& bgS
 				blockSprite.setPosition(j * cell_size, i * cell_size + hud_height);
 				window.draw(blockSprite);
 			}
+			else if (lvl[i][j] == 'S')
+			{
+				steelSprite.setPosition(j * cell_size, i * cell_size + hud_height);
+				window.draw(steelSprite);
+			}
 		}
 	}
 }
 
-// Logic for player gravity and collision detection with the ground.
-void player_gravity(char** lvl, float& offset_y, float& velocityY, bool& onGround, const float& gravity, float& terminal_Velocity, float& player_x, float& player_y, const int cell_size, int& Pheight, int& Pwidth, const int height, const int width)
+// Logic for player gravity and collision detection synced with hud_height.
+void player_gravity(char** lvl, float& offset_y, float& velocityY, bool& onGround,
+	const float& gravity, float& terminal_Velocity, float& player_x, float& player_y,
+	const int cell_size, const int hud_height, int& Pheight, int& Pwidth,
+	const int height, const int width)
 {
-	// Update player position based on current vertical velocity
 	player_y += velocityY;
-	offset_y = player_y;
+	bool vertical_collision = false;
+	onGround = false;
 
-	float foot_y = player_y + Pheight + 1;
-
-	// If there is a block under the player, set onGround to true and reset velocityY to 0
-	bool hit_floor = is_block(player_x + 5, foot_y, cell_size, height, width, lvl) ||
-		is_block(player_x + Pwidth / 2, foot_y, cell_size, height, width, lvl) ||
-		is_block(player_x + Pwidth - 5, foot_y, cell_size, height, width, lvl);
-
-	if (hit_floor && velocityY >= 0)
+	if (velocityY >= 0)
 	{
-		int row = (int)(player_y + Pheight) / cell_size;
-		// Fit the player on top of the block
-		player_y = (float)(row * cell_size - Pheight);
-		velocityY = 0;
-		onGround = true;
+		// While falling, snap the player's feet to the top of the tile they land on.
+		float foot_grid_y = player_y + Pheight + 1 - hud_height;
+		bool hit_floor =
+			is_block(player_x + 5, foot_grid_y, cell_size, height, width, lvl) ||
+			is_block(player_x + Pwidth / 2, foot_grid_y, cell_size, height, width, lvl) ||
+			is_block(player_x + Pwidth - 5, foot_grid_y, cell_size, height, width, lvl);
+
+		if (hit_floor)
+		{
+			int row = (int)foot_grid_y / cell_size;
+			if (row >= 0 && row < height)
+			{
+				player_y = (float)(row * cell_size + hud_height - Pheight);
+				velocityY = 0;
+				onGround = true;
+				vertical_collision = true;
+			}
+		}
 	}
 	else
 	{
-		onGround = false;
-		// Apply gravity to the player's vertical velocity but limit it to air drag
+		// While jumping, stop the player's head at the underside of a solid tile.
+		float head_grid_y = player_y - hud_height;
+		bool hit_ceiling =
+			is_block(player_x + 5, head_grid_y, cell_size, height, width, lvl) ||
+			is_block(player_x + Pwidth / 2, head_grid_y, cell_size, height, width, lvl) ||
+			is_block(player_x + Pwidth - 5, head_grid_y, cell_size, height, width, lvl);
+
+		if (hit_ceiling)
+		{
+			if (head_grid_y < 0)
+			{
+				player_y = (float)hud_height;
+				velocityY = 0;
+				vertical_collision = true;
+			}
+			else
+			{
+				int row = (int)head_grid_y / cell_size;
+				if (row < height)
+				{
+					player_y = (float)((row + 1) * cell_size + hud_height);
+					velocityY = 0;
+					vertical_collision = true;
+				}
+			}
+		}
+	}
+
+	if (!vertical_collision)
+	{
 		velocityY += gravity;
-		// Max falling speed limit
 		if (velocityY > terminal_Velocity) velocityY = terminal_Velocity;
 	}
+
+	offset_y = player_y;
 }
 
 int main()
@@ -246,7 +359,7 @@ int main()
 		cerr << "Failed to load the HUD font." << endl;
 		return 1;
 	}
-
+// scoreboard showup
 	Text scoreboard;
 	scoreboard.setFont(hudFont);
 	scoreboard.setString("HEALTH:          COINS:          TIME:");
@@ -259,6 +372,8 @@ int main()
 	Sprite bgSprite;
 	Texture blockTexture;
 	Sprite blockSprite;
+	Texture steelTexture;
+	Sprite steelSprite;
 
 	bgTex.loadFromFile("Data/bg.png");
 	bgSprite.setTexture(bgTex);
@@ -266,6 +381,17 @@ int main()
 
 	blockTexture.loadFromFile("Data/block1.png");
 	blockSprite.setTexture(blockTexture);
+
+	if (!steelTexture.loadFromFile("Data/steel_block.png"))
+	{
+		steelTexture = blockTexture;
+		steelSprite.setTexture(steelTexture);
+		steelSprite.setColor(Color(150, 175, 205));
+	}
+	else
+	{
+		steelSprite.setTexture(steelTexture);
+	}
 
 	// Music initialisation
 	Music lvlMusic;
@@ -278,11 +404,11 @@ int main()
 	// player data
 	float player_x = 780;
 	float player_y = 60;
-	float speed = 4.0f;      // Left/right walk speed
-	float crouch_speed = 2.0f;
-	float jump_power = -14.0f; // Upar jump karne ki speed
+	float speed = 4.0f;          // Left/right walk speed
+	float crouch_speed = 2.0f;   // Left/right crouch-run speed
+	float jump_power = -14.0f;   // Upar jump karne ki speed
 	const float gravity = 1;
-
+// movin direction
 	int move_dir = 0;
 	int crouch_held = 0;
 	int anim_state = 0;
@@ -305,7 +431,7 @@ int main()
 
 	int PlayerHeight = 96;
 	int PlayerWidth = 54;
-
+// player texture load
 	PlayerTexture.loadFromFile("Data/player.png");
 	PlayerSprite.setTexture(PlayerTexture);
 	PlayerSprite.setScale(base_scale_x, base_scale_y);
@@ -321,15 +447,40 @@ int main()
 		lvl[i] = new char[width];
 		for (int j = 0; j < width; j += 1)
 		{
-			// blank spaces for the level
 			lvl[i][j] = ' ';
 		}
 	}
 
 	for (int j = 0; j < width; j += 1)
 	{
-		// for bottom row fill with blocks
 		lvl[height - 1][j] = '#';
+	}
+
+	int start_column = (int)player_x / cell_size;
+	int start_row = height - 2;
+	const int end_column = 1;
+	const int minimum_platform_row = height - 4;
+	const int maximum_platform_row = height - 2;
+	float jump_height = -jump_power;
+	if (jump_height < 0) jump_height = -jump_height;
+	// Estimate the jump envelope from the same jump and gravity values used by player_gravity.
+	float max_jump_height = jump_height * jump_height / (2 * gravity);
+	float max_jump_distance = speed * (2 * jump_height / gravity);
+
+	// Start beneath the player, then use backtracking to build a reachable route to the left.
+	lvl[start_row][start_column] = 'S';
+	if (!place_steel_route_backtracking(lvl, start_column - 1, start_row, end_column,
+		minimum_platform_row, maximum_platform_row, cell_size, PlayerWidth,
+		max_jump_height, max_jump_distance))
+	{
+		cerr << "Could not generate a reachable steel platform route." << endl;
+		lvlMusic.stop();
+		for (int i = 0; i < height; i++)
+		{
+			delete[] lvl[i];
+		}
+		delete[] lvl;
+		return 1;
 	}
 
 	Event ev;
@@ -355,7 +506,6 @@ int main()
 		}
 
 		// Moving left and right + crouching
-		// Return to x position if there is a block on the side
 		float old_x = player_x;
 
 		bool left_held = Keyboard::isKeyPressed(Keyboard::Left) || Keyboard::isKeyPressed(Keyboard::A);
@@ -386,35 +536,32 @@ int main()
 		if (player_x < 0) player_x = 0;
 		if (player_x > screen_x - PlayerWidth) player_x = (float)(screen_x - PlayerWidth);
 
-		// Placing the player on the block if there is a block under the player
-		float mid_y = player_y + PlayerHeight / 2;
-		float bot_y = player_y + PlayerHeight - 5;
-		if (is_block(player_x, mid_y, cell_size, height, width, lvl) ||
-			is_block(player_x + PlayerWidth, mid_y, cell_size, height, width, lvl) ||
-			is_block(player_x, bot_y, cell_size, height, width, lvl) ||
-			is_block(player_x + PlayerWidth, bot_y, cell_size, height, width, lvl))
+		// Side block collision check synced with hud_height
+		if (player_hits_block(lvl, player_x, player_y, cell_size, hud_height,
+			PlayerHeight, PlayerWidth, height, width))
 		{
 			player_x = old_x;
 		}
 
-		// Jumping logic: If the player is on the ground and presses the jump key vertical velocity is set to jump_power and player is updated not on the ground anymore.
+		// Jumping logic
 		bool want_jump = Keyboard::isKeyPressed(Keyboard::Space) ||
 			Keyboard::isKeyPressed(Keyboard::W) ||
 			Keyboard::isKeyPressed(Keyboard::Up);
 		if (want_jump && onGround)
 		{
-			velocityY = jump_power; // Upar jump start
+			velocityY = jump_power;
 			onGround = false;
 		}
 
 		window.clear();
 
-		display_level(window, lvl, bgTex, bgSprite, blockTexture, blockSprite, height, width, cell_size, hud_height);
-		player_gravity(lvl, offset_y, velocityY, onGround, gravity, terminal_Velocity, player_x, player_y, cell_size, PlayerHeight, PlayerWidth, height, width);
+		display_level(window, lvl, bgTex, bgSprite, blockTexture, blockSprite, steelTexture, steelSprite, height, width, cell_size, hud_height);
+		player_gravity(lvl, offset_y, velocityY, onGround, gravity, terminal_Velocity, player_x, player_y, cell_size, hud_height, PlayerHeight, PlayerWidth, height, width);
 		show_jump(onGround, frame_index);
 
 		PlayerSprite.setTexture(spriteFrames[frame_index], true);
-		float sprite_y = player_y + PlayerHeight - spriteFrames[frame_index].getSize().y * base_scale_y + hud_height;
+		float sprite_y = player_y + PlayerHeight - spriteFrames[frame_index].getSize().y * base_scale_y;
+		// player facin and showup
 		if (facing == -1)
 		{
 			PlayerSprite.setScale(-base_scale_x, base_scale_y);
