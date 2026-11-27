@@ -155,6 +155,14 @@ void move_and_animate_crouch(int move_dir, int& anim_state, int& facing, int& fr
 	}
 }
 
+void show_jump(bool onGround, int& frame_index)
+{
+	if (!onGround)
+	{
+		frame_index = 5;
+	}
+}
+
 // Checks for tile #.
 bool is_block(float x, float y, int cell_size, int height, int width, char** lvl)
 {
@@ -388,6 +396,7 @@ int main()
 
 		display_level(window, lvl, bgTex, bgSprite, blockTexture, blockSprite, height, width, cell_size);
 		player_gravity(lvl, offset_y, velocityY, onGround, gravity, terminal_Velocity, player_x, player_y, cell_size, PlayerHeight, PlayerWidth, height, width);
+		show_jump(onGround, frame_index);
 
 		PlayerSprite.setTexture(spriteFrames[frame_index], true);
 		float sprite_y = player_y + PlayerHeight - spriteFrames[frame_index].getSize().y * base_scale_y;
