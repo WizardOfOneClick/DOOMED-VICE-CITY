@@ -1,0 +1,135 @@
+DETECTIVE QUINN HART (VICE: PROJECT DOOM - NES)
+SPRITE SHEET USAGE & MOVEMENT GUIDE
+================================================================================
+
+1. BASIC MOVEMENT & LOCOMOTION
+--------------------------------------------------------------------------------
+- hart_01.png (15x33) : Standing idle pose
+- hart_02.png (23x30) : Running cycle - Frame 1 (stride right)
+- hart_03.png (13x31) : Running cycle - Frame 2 (passing/mid-stride)
+- hart_04.png (23x30) : Running cycle - Frame 3 (stride left)
+- hart_05.png (13x31) : Running cycle - Frame 4 (passing/mid-stride)
+
+2. JUMPING, FLIPPING & CROUCHING
+--------------------------------------------------------------------------------
+- hart_06.png (17x34) : Standard jump / rising mid-air pose
+- hart_07.png (18x22) : Crouched / tucked jump or landing impact pose
+- hart_09.png (18x22) : Crouched / tucked jump or landing pose (variant)
+- hart_10.png (24x23) : Aerial somersault / flip - Frame 1
+- hart_11.png (19x24) : Aerial somersault / flip - Frame 2
+- hart_12.png (23x24) : Aerial somersault / flip - Frame 3
+- hart_13.png (17x25) : Aerial somersault / flip - Frame 4
+- hart_27.png (17x34) : Mid-air jump pose (used as aerial melee wind-up)
+- hart_36.png (16x22) : Crouching idle pose (used as crouch melee wind-up)
+- hart_45.png (16x22) : Crouching idle pose (used as crouch gun aim)
+- hart_52.png (17x34) : Mid-air jump pose (used as aerial throw wind-up)
+- hart_56.png (16x22) : Crouching idle pose (used as crouch throw wind-up)
+
+3. MELEE ATTACKS (ENERGY BLADE / SWORD)
+--------------------------------------------------------------------------------
+[Standing Slash]
+- hart_14.png (16x33) : Standing slash - Wind-up / ready stance
+- hart_15.png (30x33) : Standing slash - Frame 1 (overhead swing start)
+- hart_16.png (27x41) : Standing slash - Frame 2 (high arc slash)
+- hart_17.png (27x43) : Standing slash - Frame 3 (forward wide arc slash)
+- hart_18.png (30x33) : Standing slash - Frame 4 (low follow-through)
+
+[Jumping / Aerial Slash]
+- hart_27.png (17x34) : Aerial slash - Wind-up / mid-air ready pose
+- hart_28.png (31x34) : Aerial slash - Frame 1 (overhead swing start)
+- hart_29.png (27x42) : Aerial slash - Frame 2 (high arc slash)
+- hart_30.png (28x44) : Aerial slash - Frame 3 (forward wide arc slash)
+- hart_31.png (31x34) : Aerial slash - Frame 4 (low follow-through)
+
+[Crouching Slash]
+- hart_36.png (16x22) : Crouching slash - Wind-up / crouching ready stance
+- hart_37.png (31x24) : Crouching slash - Frame 1 (swing start)
+- hart_38.png (26x31) : Crouching slash - Frame 2 (high arc slash)
+- hart_39.png (28x35) : Crouching slash - Frame 3 (forward wide arc slash)
+- hart_40.png (32x27) : Crouching slash - Frame 4 (low follow-through)
+
+4. RANGED GUN ATTACKS
+--------------------------------------------------------------------------------
+[Standing Shoot]
+- hart_41.png (16x33) : Standing gun ready / draw pose
+- hart_42.png (21x33) : Standing gun aim & fire
+
+[Jumping / Aerial Shoot]
+- hart_43.png (17x34) : Mid-air gun ready / draw pose
+- hart_44.png (25x34) : Mid-air gun aim & fire
+
+[Crouching Shoot]
+- hart_45.png (16x22) : Crouching gun ready / draw pose
+- hart_46.png (24x22) : Crouching gun aim & fire
+
+5. THROWING / GRENADE / SPECIAL WEAPON ATTACKS
+--------------------------------------------------------------------------------
+[Standing Throw]
+- hart_47.png (16x33) : Standing throw - Wind-up / ready stance
+- hart_48.png (24x33) : Standing throw - Frame 1 (arm pulled back)
+- hart_49.png (20x34) : Standing throw - Frame 2 (releasing projectile)
+- hart_50.png (18x33) : Standing throw - Frame 3 (follow-through)
+
+[Jumping / Aerial Throw]
+- hart_52.png (17x34) : Aerial throw - Wind-up / mid-air ready pose
+- hart_53.png (24x34) : Aerial throw - Frame 1 (arm pulled back)
+- hart_54.png (21x35) : Aerial throw - Frame 2 (releasing projectile)
+- hart_55.png (17x34) : Aerial throw - Frame 3 (follow-through)
+
+[Crouching Throw]
+- hart_56.png (16x22) : Crouching throw - Wind-up / ready stance
+- hart_57.png (23x22) : Crouching throw - Frame 1 (arm pulled back)
+- hart_58.png (21x23) : Crouching throw - Frame 2 (releasing projectile)
+- hart_59.png (19x22) : Crouching throw - Frame 3 (follow-through)
+
+6. LADDER CLIMBING & LADDER COMBAT
+--------------------------------------------------------------------------------
+[Climbing]
+- hart_66.png (16x36) : Ladder climb - Frame 1 / idle hold
+- hart_67.png (16x36) : Ladder climb - Frame 2 (reaching up)
+- hart_68.png (16x36) : Ladder climb - Frame 3 / alternate hold
+- hart_73.png (16x36) : Ladder climb - Idle / holding pose
+- hart_75.png (16x36) : Ladder climb - Idle / holding pose (duplicate/frame)
+
+[Ladder Melee Slash]
+- hart_69.png (31x36) : Ladder slash - Frame 1 (swing start)
+- hart_70.png (27x41) : Ladder slash - Frame 2 (high arc slash)
+- hart_71.png (27x43) : Ladder slash - Frame 3 (forward wide arc slash)
+- hart_72.png (32x36) : Ladder slash - Frame 4 (low follow-through)
+
+[Ladder Ranged / Throw]
+- hart_74.png (24x36) : Ladder gun aim & fire
+- hart_76.png (22x33) : Ladder throw - Frame 1 (arm pulled back)
+- hart_77.png (19x34) : Ladder throw - Frame 2 (releasing projectile)
+
+7. DAMAGE, KNOCKBACK & DEFEAT
+--------------------------------------------------------------------------------
+- hart_78.png (15x33) : Taking damage / hit-stun flinch
+- hart_79.png (20x30) : Heavy knockback / falling backward
+- hart_80.png (29x24) : Knocked down / defeated on ground
+
+8. PROJECTILES, VISUAL EFFECTS & UI ICONS
+--------------------------------------------------------------------------------
+- hart_08.png (29x29) : Hazard / death / skull emblem icon
+- hart_51.png (22x30) : Blue energy ring / teleport / shield effect
+- hart_60.png (16x16) : Blue energy burst / projectile impact spark
+- hart_61.png (11x15) : Spinning energy projectile - Frame 1
+- hart_62.png (11x15) : Spinning energy projectile - Frame 2
+- hart_63.png (11x15) : Spinning energy projectile - Frame 3
+- hart_64.png (14x14) : Spinning blue vortex / energy ball projectile
+- hart_65.png (11x15) : Spinning energy projectile - Frame 4
+
+9. SPRITE SHEET HEADER & RIPPER CREDITS (NON-GAMEPLAY TEXT)
+--------------------------------------------------------------------------------
+- hart_19.png (49x7)  : Text label "Detective"
+- hart_20.png (13x7)  : Text label "VI"
+- hart_21.png (19x7)  : Text label "CE-"
+- hart_22.png (36x9)  : Text label "Project"
+- hart_23.png (30x9)  : Text label "Quinn"
+- hart_24.png (29x7)  : Text label "Doom"
+- hart_25.png (23x7)  : Text label "Hart"
+- hart_26.png (22x7)  : Text label "NES"
+- hart_32.png (34x10) : Text label "Ripped"
+- hart_33.png (15x5)  : Text label "om" (part of "from")
+- hart_34.png (41x9)  : Text label "Guycott"
+- hart_35.png (12x10) : Text label "by"
