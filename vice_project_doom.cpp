@@ -248,7 +248,7 @@ bool player_hits_block(char** lvl, float player_x, float player_y, int cell_size
 
 void display_level(RenderWindow& window, char** lvl, Texture& bgTex, Sprite& bgSprite,
 	Texture& blockTexture, Sprite& blockSprite, Texture& steelTexture, Sprite& steelSprite,
-	const int height, const int width, const int cell_size, const int hud_height)
+	const int height, const int width, const int cell_size, const int hud_height, float camera_x)
 {
 	window.draw(bgSprite);
 
@@ -258,12 +258,12 @@ void display_level(RenderWindow& window, char** lvl, Texture& bgTex, Sprite& bgS
 		{
 			if (lvl[i][j] == '#')
 			{
-				blockSprite.setPosition(j * cell_size, i * cell_size + hud_height);
+				blockSprite.setPosition(j * cell_size - camera_x, i * cell_size + hud_height);
 				window.draw(blockSprite);
 			}
 			else if (lvl[i][j] == 'S')
 			{
-				steelSprite.setPosition(j * cell_size, i * cell_size + hud_height);
+				steelSprite.setPosition(j * cell_size - camera_x, i * cell_size + hud_height);
 				window.draw(steelSprite);
 			}
 		}
@@ -350,7 +350,8 @@ int main()
 	const int cell_size = 64;
 	const int hud_height = 64;
 	const int height = 13;
-	const int width = 18;
+	const int width = 36;
+	const float level_pixel_width = static_cast<float>(width * cell_size);
 	char** lvl;
 
 	Font hudFont;
@@ -375,9 +376,22 @@ int main()
 	Texture steelTexture;
 	Sprite steelSprite;
 
-	bgTex.loadFromFile("Data/bg.png");
+	if (!bgTex.loadFromFile("Data/bg.jpeg"))
+	{
+		cerr << "Failed to load the background texture." << endl;
+		return 1;
+	}
 	bgSprite.setTexture(bgTex);
 	bgSprite.setPosition(0, 0);
+	const int bg_texture_width = static_cast<int>(bgTex.getSize().x);
+	const int bg_texture_height = static_cast<int>(bgTex.getSize().y);
+	const float bg_scale_x = level_pixel_width / bg_texture_width;
+	const int bg_view_width = static_cast<int>(screen_x / bg_scale_x);
+	const int max_background_scroll = bg_texture_width - bg_view_width;
+	bgSprite.setScale(
+		bg_scale_x,
+		static_cast<float>(screen_y) / bg_texture_height);
+	bgSprite.setTextureRect(IntRect(0, 0, bg_view_width, bg_texture_height));
 
 	blockTexture.loadFromFile("Data/block1.png");
 	blockSprite.setTexture(blockTexture);
@@ -404,6 +418,7 @@ int main()
 	// player data
 	float player_x = 780;
 	float player_y = 60;
+	float background_scroll_x = 0;
 	float speed = 4.0f;          // Left/right walk speed
 	float crouch_speed = 2.0f;   // Left/right crouch-run speed
 	float jump_power = -14.0f;   // Upar jump karne ki speed
@@ -532,9 +547,10 @@ int main()
 		if (frame_index < 0) frame_index = 0;
 		if (frame_index > 79) frame_index = 79;
 
-		// Keeping the player within the screen boundary edges
+		// Keep the player's world position within the level boundaries.
 		if (player_x < 0) player_x = 0;
-		if (player_x > screen_x - PlayerWidth) player_x = (float)(screen_x - PlayerWidth);
+		if (player_x > level_pixel_width - PlayerWidth)
+			player_x = level_pixel_width - PlayerWidth;
 
 		// Side block collision check synced with hud_height
 		if (player_hits_block(lvl, player_x, player_y, cell_size, hud_height,
@@ -542,6 +558,13 @@ int main()
 		{
 			player_x = old_x;
 		}
+
+		float camera_x = max(0.0f, min(level_pixel_width - screen_x,
+			player_x + PlayerWidth / 2.0f - screen_x / 2.0f));
+		background_scroll_x = max(0.0f, min(static_cast<float>(max_background_scroll),
+			camera_x / bg_scale_x));
+		bgSprite.setTextureRect(IntRect(
+			static_cast<int>(background_scroll_x), 0, bg_view_width, bg_texture_height));
 
 		// Jumping logic
 		bool want_jump = Keyboard::isKeyPressed(Keyboard::Space) ||
@@ -555,7 +578,8 @@ int main()
 
 		window.clear();
 
-		display_level(window, lvl, bgTex, bgSprite, blockTexture, blockSprite, steelTexture, steelSprite, height, width, cell_size, hud_height);
+		display_level(window, lvl, bgTex, bgSprite, blockTexture, blockSprite, steelTexture, steelSprite,
+			height, width, cell_size, hud_height, camera_x);
 		player_gravity(lvl, offset_y, velocityY, onGround, gravity, terminal_Velocity, player_x, player_y, cell_size, hud_height, PlayerHeight, PlayerWidth, height, width);
 		show_jump(onGround, frame_index);
 
@@ -565,12 +589,12 @@ int main()
 		if (facing == -1)
 		{
 			PlayerSprite.setScale(-base_scale_x, base_scale_y);
-			PlayerSprite.setPosition(player_x + PlayerWidth, sprite_y);
+			PlayerSprite.setPosition(player_x + PlayerWidth - camera_x, sprite_y);
 		}
 		else
 		{
 			PlayerSprite.setScale(base_scale_x, base_scale_y);
-			PlayerSprite.setPosition(player_x, sprite_y);
+			PlayerSprite.setPosition(player_x - camera_x, sprite_y);
 		}
 		window.draw(PlayerSprite);
 		window.draw(scoreboard);
