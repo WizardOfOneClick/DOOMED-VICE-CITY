@@ -1,5 +1,6 @@
 #include <iostream>
 #include <fstream>
+#include <string> // needed to turn the health number into text, done by fateh
 #include <cmath>
 #include <SFML/Graphics.hpp>
 #include <SFML/Audio.hpp>
@@ -10,6 +11,25 @@ using namespace std;
 
 int screen_x = 1136;
 int screen_y = 896;
+
+// Most magnum bullets that can be on the screen at the same time, done by fateh
+const int max_bullets = 10;
+
+// The player only has 3 grenades so 3 slots are enough, done by fateh
+const int max_grenades = 3;
+const int temporary_block_lifetime = 60;
+
+void decrement_game_timer(int& seconds_left, int& frame_counter)
+{
+	if (seconds_left <= 0) return;
+
+	frame_counter++;
+	if (frame_counter >= 60)
+	{
+		frame_counter = 0;
+		seconds_left--;
+	}
+}
 
 // Loads 80 sprite frames from Data/ (hart_01.png .. hart_80.png), falling back to fallbackTex if missing
 void load_sprite_frames(Texture frames[80], Texture& fallbackTex)
@@ -84,7 +104,8 @@ void move_and_animate_run(int move_dir, int& anim_state, int& facing, int& frame
 		{
 			frame_tick = 0;
 			frame_index++;
-			if (frame_index > 5)
+			// Run cycle is hart_02..hart_05 (indexes 1-4); index 5 (hart_06) is the jump pose.
+			if (frame_index > 4)
 			{
 				frame_index = 1;
 			}
@@ -108,7 +129,7 @@ void move_and_animate_crouch(int move_dir, int& anim_state, int& facing, int& fr
 		if (anim_state != 3)
 		{
 			anim_state = 3;
-			frame_index = 8;
+			frame_index = 9;
 			frame_tick = 0;
 		}
 		break;
@@ -119,7 +140,7 @@ void move_and_animate_crouch(int move_dir, int& anim_state, int& facing, int& fr
 		if (anim_state != 3)
 		{
 			anim_state = 3;
-			frame_index = 8;
+			frame_index = 9;
 			frame_tick = 0;
 		}
 		break;
@@ -141,6 +162,7 @@ void move_and_animate_crouch(int move_dir, int& anim_state, int& facing, int& fr
 		if (frame_tick >= frame_delay)
 		{
 			frame_tick = 0;
+			// Crouch movement uses the somersault sequence hart_10..hart_13 (indexes 9..12).
 			frame_index++;
 			if (frame_index > 12)
 			{
@@ -149,8 +171,8 @@ void move_and_animate_crouch(int move_dir, int& anim_state, int& facing, int& fr
 		}
 		break;
 
-	default:
-		frame_index = 6;
+	case 2:
+		frame_index = 8;
 		break;
 	}
 }
@@ -172,58 +194,53 @@ bool is_block(float x, float y, int cell_size, int height, int width, char** lvl
 	int row = (int)y / cell_size;
 	if (row < 0 || row >= height || col < 0 || col >= width) return false;
 
-	return (lvl[row][col] == '#' || lvl[row][col] == 'S');
+	return (lvl[row][col] == '#' || lvl[row][col] == 'S' ||
+		lvl[row][col] == 'T' || lvl[row][col] == 'C');
 }
 
-bool place_steel_route_backtracking(char** lvl, int column, int previous_row, int end_column,
-	const int minimum_row, const int maximum_row, const int cell_size, const int player_width,
-	const float max_jump_height, const float max_jump_distance)
+void update_crumbling_blocks(char** lvl, int timers[], bool on_ground, float player_x,
+	float player_y, int player_width, int player_height, int cell_size, int hud_height,
+	int height, int width)
 {
-	// Reaching the final column means every platform in the route was placed successfully.
-	if (column < end_column)
+	for (int row = 0; row < height; row++)
 	{
-		return true;
+		for (int col = 0; col < width; col++)
+		{
+			int timer_index = row * width + col;
+			if (lvl[row][col] == 'C' && timers[timer_index] > 0)
+			{
+				timers[timer_index]--;
+				if (timers[timer_index] == 0)
+				{
+					lvl[row][col] = ' ';
+				}
+			}
+		}
 	}
 
-	// Use a repeatable formula for the preferred height, then try nearby rows as alternatives.
-	int row_count = maximum_row - minimum_row + 1;
-	int formula_row = minimum_row + (column * 5 + column / 3) % row_count;
-	int candidates[3] = { formula_row, formula_row - 1, formula_row + 1 };
-	int horizontal_gap = cell_size - player_width;
-	if (horizontal_gap < 0) horizontal_gap = 0;
+	if (!on_ground) return;
 
+	float foot_y = player_y + player_height + 1 - hud_height;
+	if (foot_y < 0) return;
+	int row = static_cast<int>(foot_y) / cell_size;
+	if (row < 0 || row >= height) return;
+
+	float foot_x[3] = {
+		player_x + 5,
+		player_x + player_width / 2.0f,
+		player_x + player_width - 5
+	};
 	for (int i = 0; i < 3; i++)
 	{
-		int row = candidates[i];
-		if (row < minimum_row || row > maximum_row) continue;
-
-		bool duplicate = false;
-		for (int j = 0; j < i; j++)
+		if (foot_x[i] < 0) continue;
+		int col = static_cast<int>(foot_x[i]) / cell_size;
+		if (col >= 0 && col < width && lvl[row][col] == 'T')
 		{
-			if (candidates[j] == row) duplicate = true;
+			int timer_index = row * width + col;
+			lvl[row][col] = 'C';
+			timers[timer_index] = temporary_block_lifetime;
 		}
-		if (duplicate) continue;
-
-		// Reject steps that are too high to jump to, too far away, or lack headroom.
-		float rise = (previous_row - row) * cell_size;
-		if (rise > max_jump_height || horizontal_gap > max_jump_distance) continue;
-		if (lvl[row][column] != ' ' || lvl[row - 1][column] != ' ' || lvl[row - 2][column] != ' ')
-		{
-			continue;
-		}
-
-		lvl[row][column] = 'S';
-		// Continue toward the end; undo this tile if the remaining route cannot be completed.
-		if (column == end_column ||
-			place_steel_route_backtracking(lvl, column - 1, row, end_column,
-				minimum_row, maximum_row, cell_size, player_width, max_jump_height, max_jump_distance))
-		{
-			return true;
-		}
-		lvl[row][column] = ' ';
 	}
-
-	return false;
 }
 
 bool player_hits_block(char** lvl, float player_x, float player_y, int cell_size, int hud_height,
@@ -248,6 +265,7 @@ bool player_hits_block(char** lvl, float player_x, float player_y, int cell_size
 
 void display_level(RenderWindow& window, char** lvl, Texture& bgTex, Sprite& bgSprite,
 	Texture& blockTexture, Sprite& blockSprite, Texture& steelTexture, Sprite& steelSprite,
+	Sprite& crumblingSprite,
 	const int height, const int width, const int cell_size, const int hud_height, float camera_x)
 {
 	window.draw(bgSprite);
@@ -266,12 +284,249 @@ void display_level(RenderWindow& window, char** lvl, Texture& bgTex, Sprite& bgS
 				steelSprite.setPosition(j * cell_size - camera_x, i * cell_size + hud_height);
 				window.draw(steelSprite);
 			}
+			else if (lvl[i][j] == 'T')
+			{
+				steelSprite.setPosition(j * cell_size - camera_x, i * cell_size + hud_height);
+				window.draw(steelSprite);
+			}
+			else if (lvl[i][j] == 'C')
+			{
+				crumblingSprite.setPosition(j * cell_size - camera_x, i * cell_size + hud_height);
+				window.draw(crumblingSprite);
+			}
+		}
+	}
+}
+
+// Puts hand-made blocks ('#') into the level on the right side of the start, done by fateh
+// Row 12 is the floor, so row 11 is the row you stand on, done by fateh
+// Every step up is only 1 block high so the player can always jump onto it, done by fateh
+void place_hardcoded_map(char** lvl)
+{
+	// A short stepped route on the left side.
+	lvl[11][10] = 'S';
+	lvl[11][11] = 'S';
+	lvl[10][8] = 'S';
+	lvl[10][9] = 'S';
+	lvl[9][6] = 'S';
+	lvl[9][7] = 'S';
+	lvl[10][4] = 'S';
+	lvl[10][5] = 'S';
+	lvl[11][2] = 'S';
+	lvl[11][3] = 'S';
+
+	// First staircase to the right of the start.
+	lvl[11][14] = 'S';
+	lvl[11][15] = 'S';
+	lvl[11][16] = 'S';
+	lvl[10][15] = 'S';
+	lvl[10][16] = 'S';
+
+	// Higher staircase in the second frame.
+	lvl[11][29] = 'S';
+	lvl[11][30] = 'S';
+	lvl[10][30] = 'S';
+	lvl[11][31] = 'S';
+	lvl[10][31] = 'S';
+	lvl[9][31] = 'T';
+	lvl[11][32] = 'S';
+	lvl[10][32] = 'S';
+	lvl[9][32] = 'T';
+
+	// Hand-placed platform steps in frames three through six.
+	lvl[11][39] = 'S';
+	lvl[11][40] = 'S';
+	lvl[10][41] = 'S';
+	lvl[10][42] = 'S';
+	lvl[9][43] = 'T';
+	lvl[9][44] = 'T';
+	lvl[10][45] = 'S';
+	lvl[10][46] = 'S';
+
+	lvl[11][57] = 'S';
+	lvl[11][58] = 'S';
+	lvl[10][59] = 'S';
+	lvl[10][60] = 'S';
+	lvl[9][61] = 'T';
+	lvl[9][62] = 'T';
+	lvl[10][63] = 'S';
+	lvl[10][64] = 'S';
+
+	lvl[11][75] = 'S';
+	lvl[11][76] = 'S';
+	lvl[10][77] = 'S';
+	lvl[10][78] = 'S';
+	lvl[9][79] = 'T';
+	lvl[9][80] = 'T';
+	lvl[10][81] = 'S';
+	lvl[10][82] = 'S';
+
+	lvl[11][93] = 'S';
+	lvl[11][94] = 'S';
+	lvl[10][95] = 'S';
+	lvl[10][96] = 'S';
+	lvl[9][97] = 'T';
+	lvl[9][98] = 'T';
+	lvl[10][99] = 'S';
+	lvl[10][100] = 'S';
+}
+
+
+
+
+
+// Puts a new magnum bullet in the first free slot of the bullet arrays, done by fateh
+void spawn_bullet(float bulletX[], float bulletY[], int bulletDir[], bool bulletActive[], float x, float y, int dir)
+{
+	for (int i = 0; i < max_bullets; i++)
+	{
+		if (bulletActive[i] == false)
+		{
+			bulletX[i] = x;
+			bulletY[i] = y;
+			bulletDir[i] = dir;
+			bulletActive[i] = true;
+			return;
+		}
+	}
+}
+
+// Moves every bullet and removes the ones that hit a block or leave the screen, done by fateh
+void update_bullets(char** lvl, float bulletX[], float bulletY[], int bulletDir[], bool bulletActive[],
+	float bullet_speed, Texture& bulletTex, int cell_size, int hud_height, int height, int width, float camera_x)
+{
+	float bullet_w = (float)bulletTex.getSize().x;
+	float bullet_h = (float)bulletTex.getSize().y;
+
+	for (int i = 0; i < max_bullets; i++)
+	{
+		if (bulletActive[i] == true)
+		{
+			bulletX[i] = bulletX[i] + bulletDir[i] * bullet_speed;
+
+			// The front of the bullet is the right side when going right and the left side when going left, done by fateh
+			float front_x = bulletX[i];
+			if (bulletDir[i] == 1)
+			{
+				front_x = bulletX[i] + bullet_w;
+			}
+
+			// is_block wants a y without the hud, so the hud height is taken away, done by fateh
+			if (is_block(front_x, bulletY[i] + bullet_h / 2 - hud_height, cell_size, height, width, lvl))
+			{
+				bulletActive[i] = false;
+			}
+
+			// Remove the bullet when it is far outside the visible part of the level, done by fateh
+			if (bulletX[i] < camera_x - 50 || bulletX[i] > camera_x + screen_x + 50)
+			{
+				bulletActive[i] = false;
+			}
+		}
+	}
+}
+
+// Draws all active bullets, flipping the picture when the bullet goes left, done by fateh
+void draw_bullets(RenderWindow& window, Sprite& bulletSprite, Texture& bulletTex, float bulletX[], float bulletY[],
+	int bulletDir[], bool bulletActive[], float camera_x)
+{
+	for (int i = 0; i < max_bullets; i++)
+	{
+		if (bulletActive[i] == true)
+		{
+			if (bulletDir[i] == 1)
+			{
+				bulletSprite.setScale(1, 1);
+				bulletSprite.setPosition(bulletX[i] - camera_x, bulletY[i]);
+			}
+			else
+			{
+				bulletSprite.setScale(-1, 1);
+				bulletSprite.setPosition(bulletX[i] + bulletTex.getSize().x - camera_x, bulletY[i]);
+			}
+			window.draw(bulletSprite);
+		}
+	}
+}
+
+// Grenade states: 0 = slot is free, 1 = flying through the air, 2 = exploding, done by fateh
+// Starts a grenade in a free slot, returns true if one was thrown, done by fateh
+bool spawn_grenade(float grenadeX[], float grenadeY[], float grenadeVX[], float grenadeVY[], int grenadeState[],
+	int grenadeTimer[], float x, float y, int dir)
+{
+	for (int i = 0; i < max_grenades; i++)
+	{
+		if (grenadeState[i] == 0)
+		{
+			grenadeX[i] = x;
+			grenadeY[i] = y;
+			grenadeVX[i] = 7.0f * dir;   // thrown forward, done by fateh
+			grenadeVY[i] = -8.0f;        // and a little bit up, done by fateh
+			grenadeState[i] = 1;
+			grenadeTimer[i] = 90;        // explodes by itself after 90 frames (1.5 seconds), done by fateh
+			return true;
+		}
+	}
+	return false;
+}
+
+// Moves the grenades with gravity and explodes them on a block or when the fuse ends, done by fateh
+void update_grenades(char** lvl, float grenadeX[], float grenadeY[], float grenadeVX[], float grenadeVY[],
+	int grenadeState[], int grenadeTimer[], int cell_size, int hud_height, int height, int width)
+{
+	for (int i = 0; i < max_grenades; i++)
+	{
+		if (grenadeState[i] == 1)
+		{
+			grenadeVY[i] = grenadeVY[i] + 0.5f;
+			grenadeX[i] = grenadeX[i] + grenadeVX[i];
+			grenadeY[i] = grenadeY[i] + grenadeVY[i];
+			grenadeTimer[i]--;
+
+			// Grenade is 16 x 16 so its middle is 8 pixels from the corner, done by fateh
+			bool hit_block = is_block(grenadeX[i] + 8, grenadeY[i] + 8 - hud_height, cell_size, height, width, lvl);
+
+			if (hit_block || grenadeTimer[i] <= 0)
+			{
+				grenadeState[i] = 2;
+				grenadeTimer[i] = 20;   // the explosion picture stays for 20 frames, done by fateh
+			}
+		}
+		else if (grenadeState[i] == 2)
+		{
+			grenadeTimer[i]--;
+			if (grenadeTimer[i] <= 0)
+			{
+				grenadeState[i] = 0;
+			}
+		}
+	}
+}
+
+// Draws flying grenades and explosions, done by fateh
+void draw_grenades(RenderWindow& window, Sprite& grenadeSprite, Sprite& explosionSprite, Texture& explosionTex,
+	float grenadeX[], float grenadeY[], int grenadeState[], float camera_x)
+{
+	for (int i = 0; i < max_grenades; i++)
+	{
+		if (grenadeState[i] == 1)
+		{
+			grenadeSprite.setPosition(grenadeX[i] - camera_x, grenadeY[i]);
+			window.draw(grenadeSprite);
+		}
+		else if (grenadeState[i] == 2)
+		{
+			// Explosion picture is centered on the grenade, done by fateh
+			float half_w = explosionTex.getSize().x / 2.0f;
+			float half_h = explosionTex.getSize().y / 2.0f;
+			explosionSprite.setPosition(grenadeX[i] + 8 - half_w - camera_x, grenadeY[i] + 8 - half_h);
+			window.draw(explosionSprite);
 		}
 	}
 }
 
 // Logic for player gravity and collision detection synced with hud_height.
-void player_gravity(char** lvl, float& offset_y, float& velocityY, bool& onGround,
+void player_gravity(char** lvl, float& velocityY, bool& onGround,
 	const float& gravity, float& terminal_Velocity, float& player_x, float& player_y,
 	const int cell_size, const int hud_height, int& Pheight, int& Pwidth,
 	const int height, const int width)
@@ -336,8 +591,6 @@ void player_gravity(char** lvl, float& offset_y, float& velocityY, bool& onGroun
 		velocityY += gravity;
 		if (velocityY > terminal_Velocity) velocityY = terminal_Velocity;
 	}
-
-	offset_y = player_y;
 }
 
 int main()
@@ -350,12 +603,27 @@ int main()
 	const int cell_size = 64;
 	const int hud_height = 64;
 	const int height = 13;
-	const int width = 36;
-	const float level_pixel_width = static_cast<float>(width * cell_size);
+	const int frame_count = 6;
+	const int frame_width = screen_x;
+	const int width = (frame_count * frame_width + cell_size - 1) / cell_size;
+	const float level_pixel_width = static_cast<float>(frame_count * frame_width);
 	char** lvl;
+	int* crumbling_block_timers = new int[height * width]();
 
+	// Try a few common font locations (Linux, macOS, Windows) so the HUD font works on more machines.
 	Font hudFont;
-	if (!hudFont.loadFromFile("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"))
+	const char* fontPaths[] = {
+		"/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+		"/usr/share/fonts/dejavu/DejaVuSansMono.ttf",
+		"/System/Library/Fonts/Menlo.ttc",
+		"C:/Windows/Fonts/consola.ttf"
+	};
+	bool fontLoaded = false;
+	for (int i = 0; i < 4 && !fontLoaded; i++)
+	{
+		fontLoaded = hudFont.loadFromFile(fontPaths[i]);
+	}
+	if (!fontLoaded)
 	{
 		cerr << "Failed to load the HUD font." << endl;
 		return 1;
@@ -367,6 +635,75 @@ int main()
 	scoreboard.setCharacterSize(22);
 	scoreboard.setFillColor(Color::White);
 	scoreboard.setPosition(24, 16);
+
+	// Separate text that shows the health number next to the word HEALTH, done by fateh
+	Text healthText;
+	healthText.setFont(hudFont);
+	healthText.setCharacterSize(22);
+	healthText.setFillColor(Color::White);
+	healthText.setPosition(130, 16);
+
+	Text timeText;
+	timeText.setFont(hudFont);
+	timeText.setCharacterSize(22);
+	timeText.setFillColor(Color::White);
+	timeText.setPosition(520, 16);
+
+	// Weapon pictures, done by fateh
+	// Hud slot 0 is the .44 magnum, slot 1 is the whip and slot 2 is the grenades
+	Texture iconTex[3];
+	Sprite iconSprite[3];
+	const char* iconFiles[3] = { "Data/icon_magnum.png", "Data/icon_whip.png", "Data/icon_grenade.png" };
+
+	for (int i = 0; i < 3; i++)
+	{
+		if (!iconTex[i].loadFromFile(iconFiles[i]))
+		{
+			cerr << "Failed to load " << iconFiles[i] << "." << endl;
+			return 1;
+		}
+		iconSprite[i].setTexture(iconTex[i]);
+		// The three weapon slots sit side by side on the right of the hud, done by fateh
+		iconSprite[i].setPosition(590 + i * 180, 16);
+	}
+
+	// Text next to each weapon icon showing its key and its ammo, done by fateh
+	Text weaponText[3];
+	for (int i = 0; i < 3; i++)
+	{
+		weaponText[i].setFont(hudFont);
+		weaponText[i].setCharacterSize(22);
+		weaponText[i].setFillColor(Color::White);
+		weaponText[i].setPosition(590 + i * 180 + 72, 18);
+	}
+
+	// Magnum bullet picture, done by fateh
+	Texture bulletTex;
+	Sprite bulletSprite;
+	if (!bulletTex.loadFromFile("Data/bullet_magnum.png"))
+	{
+		cerr << "Failed to load Data/bullet_magnum.png." << endl;
+		return 1;
+	}
+	bulletSprite.setTexture(bulletTex);
+
+	// Grenade and explosion pictures, done by fateh
+	Texture grenadeTex;
+	Sprite grenadeSprite;
+	Texture explosionTex;
+	Sprite explosionSprite;
+	if (!grenadeTex.loadFromFile("Data/grenade.png"))
+	{
+		cerr << "Failed to load Data/grenade.png." << endl;
+		return 1;
+	}
+	if (!explosionTex.loadFromFile("Data/explosion.png"))
+	{
+		cerr << "Failed to load Data/explosion.png." << endl;
+		return 1;
+	}
+	grenadeSprite.setTexture(grenadeTex);
+	explosionSprite.setTexture(explosionTex);
 
 	// level and background textures and sprites
 	Texture bgTex;
@@ -385,15 +722,23 @@ int main()
 	bgSprite.setPosition(0, 0);
 	const int bg_texture_width = static_cast<int>(bgTex.getSize().x);
 	const int bg_texture_height = static_cast<int>(bgTex.getSize().y);
-	const float bg_scale_x = level_pixel_width / bg_texture_width;
-	const int bg_view_width = static_cast<int>(screen_x / bg_scale_x);
-	const int max_background_scroll = bg_texture_width - bg_view_width;
+	int bg_view_width = static_cast<int>(
+		bg_texture_height * (static_cast<float>(screen_x) / screen_y));
+	if (bg_view_width > bg_texture_width)
+	{
+		bg_view_width = bg_texture_width;
+	}
+	const float bg_scale_x = static_cast<float>(screen_x) / bg_view_width;
 	bgSprite.setScale(
 		bg_scale_x,
 		static_cast<float>(screen_y) / bg_texture_height);
 	bgSprite.setTextureRect(IntRect(0, 0, bg_view_width, bg_texture_height));
 
-	blockTexture.loadFromFile("Data/block1.png");
+	if (!blockTexture.loadFromFile("Data/block1.png"))
+	{
+		cerr << "Failed to load Data/block1.png." << endl;
+		return 1;
+	}
 	blockSprite.setTexture(blockTexture);
 
 	if (!steelTexture.loadFromFile("Data/steel_block.png"))
@@ -407,22 +752,101 @@ int main()
 		steelSprite.setTexture(steelTexture);
 	}
 
+	Texture crumblingTexture;
+	Sprite crumblingSprite;
+	if (!crumblingTexture.loadFromFile("Data/cracked_steel_block.png"))
+	{
+		cerr << "Failed to load Data/cracked_steel_block.png." << endl;
+		return 1;
+	}
+	crumblingSprite.setTexture(crumblingTexture);
+
 	// Music initialisation
 	Music lvlMusic;
 
-	lvlMusic.openFromFile("Data/mus.ogg");
+	if (!lvlMusic.openFromFile("Data/mus.ogg"))
+	{
+		cerr << "Failed to load Data/mus.ogg." << endl;
+		return 1;
+	}
 	lvlMusic.setVolume(20);
-	lvlMusic.play();
 	lvlMusic.setLoop(true);
+	lvlMusic.play();
 
 	// player data
-	float player_x = 780;
+	float player_x = 0;
 	float player_y = 60;
-	float background_scroll_x = 0;
+	int current_frame = 0;
 	float speed = 4.0f;          // Left/right walk speed
 	float crouch_speed = 2.0f;   // Left/right crouch-run speed
-	float jump_power = -14.0f;   // Upar jump karne ki speed
+	float jump_power = -16.0f;   // Upar jump karne ki speed
 	const float gravity = 1;
+	// Player health, starts at 10 hp, done by fateh
+	int health = 10;
+	int game_time_seconds = 250;
+	int game_time_frame_counter = 0;
+
+	// Frames left before the player can be hurt again, stops losing all health in one touch, done by fateh
+	int damage_cooldown = 0;
+
+	// Weapon data, done by fateh
+	int current_weapon = 0;        // 0 = .44 magnum, 1 = whip, switched with Q, done by fateh
+	int magnum_ammo = 15;          // the magnum only has 15 bullets, done by fateh
+	int grenades_left = 3;         // only 3 grenades, thrown with G, done by fateh
+	float bullet_speed = 14;       // pixels the magnum bullet moves every frame, done by fateh
+	int shoot_cooldown = 0;        // frames to wait before the next shot or whip swing, done by fateh
+	int whip_timer = 0;            // frames left of the whip swing, 0 means the whip is not out, done by fateh
+	int gun_timer = 0;             // frames left of the magnum draw-and-fire animation
+	int gun_dir = 1;               // direction used while the gun pose is displayed
+	int gun_crouching = 0;         // 1 if the gun pose started while crouching
+	int gun_aerial = 0;            // 1 if the gun pose started while airborne
+	int throw_timer = 0;            // frames left of the grenade throw animation
+	int throw_dir = 1;              // direction used while the throw pose is displayed
+	int throw_crouching = 0;        // 1 if the throw started while crouching
+	int throw_aerial = 0;           // 1 if the throw started while airborne
+
+	// The whip uses the attack pictures that are already in the sprite set, done by fateh
+	// Standing whip = hart_14 to hart_18 (index 13 to 17), crouching whip = hart_36 to hart_40 (index 35 to 39), done by fateh
+	const int whip_picture_count = 5;    // one swing is made of 5 pictures, done by fateh
+	const int whip_picture_delay = 4;    // every picture stays for 4 frames, done by fateh
+	const int whip_total_frames = 20;    // 5 pictures x 4 frames = 20 frames for one swing, done by fateh
+	int whip_dir = 1;                    // direction the player was facing when the swing started, done by fateh
+	int whip_crouching = 0;              // 1 if the swing started while crouching, done by fateh
+
+	// The keys Q and G only count once per press, so the old state of the key is remembered, done by fateh
+	bool q_was_down = false;
+	bool g_was_down = false;
+
+	// Magnum bullet arrays, one slot per bullet, done by fateh
+	float bulletX[max_bullets];
+	float bulletY[max_bullets];
+	int bulletDir[max_bullets];
+	bool bulletActive[max_bullets];
+	for (int i = 0; i < max_bullets; i++)
+	{
+		bulletX[i] = 0;
+		bulletY[i] = 0;
+		bulletDir[i] = 1;
+		bulletActive[i] = false;
+	}
+
+	// Grenade arrays, one slot per grenade, done by fateh
+	float grenadeX[max_grenades];
+	float grenadeY[max_grenades];
+	float grenadeVX[max_grenades];
+	float grenadeVY[max_grenades];
+	int grenadeState[max_grenades];
+	int grenadeTimer[max_grenades];
+	for (int i = 0; i < max_grenades; i++)
+	{
+		grenadeX[i] = 0;
+		grenadeY[i] = 0;
+		grenadeVX[i] = 0;
+		grenadeVY[i] = 0;
+		grenadeState[i] = 0;
+		grenadeTimer[i] = 0;
+	}
+
 // movin direction
 	int move_dir = 0;
 	int crouch_held = 0;
@@ -439,7 +863,6 @@ int main()
 
 	bool onGround = false;
 
-	float offset_y = 0;
 	float velocityY = 0;
 
 	float terminal_Velocity = 20;
@@ -447,7 +870,11 @@ int main()
 	int PlayerHeight = 96;
 	int PlayerWidth = 54;
 // player texture load
-	PlayerTexture.loadFromFile("Data/player.png");
+	if (!PlayerTexture.loadFromFile("Data/player.png"))
+	{
+		cerr << "Failed to load Data/player.png." << endl;
+		return 1;
+	}
 	PlayerSprite.setTexture(PlayerTexture);
 	PlayerSprite.setScale(base_scale_x, base_scale_y);
 	PlayerSprite.setPosition(player_x, player_y);
@@ -468,49 +895,23 @@ int main()
 
 	for (int j = 0; j < width; j += 1)
 	{
-		lvl[height - 1][j] = '#';
+		lvl[height - 1][j] = 'S';
 	}
 
-	int start_column = (int)player_x / cell_size;
-	int start_row = height - 2;
-	const int end_column = 1;
-	const int minimum_platform_row = height - 4;
-	const int maximum_platform_row = height - 2;
-	float jump_height = -jump_power;
-	if (jump_height < 0) jump_height = -jump_height;
-	// Estimate the jump envelope from the same jump and gravity values used by player_gravity.
-	float max_jump_height = jump_height * jump_height / (2 * gravity);
-	float max_jump_distance = speed * (2 * jump_height / gravity);
-
-	// Start beneath the player, then use backtracking to build a reachable route to the left.
-	lvl[start_row][start_column] = 'S';
-	if (!place_steel_route_backtracking(lvl, start_column - 1, start_row, end_column,
-		minimum_platform_row, maximum_platform_row, cell_size, PlayerWidth,
-		max_jump_height, max_jump_distance))
-	{
-		cerr << "Could not generate a reachable steel platform route." << endl;
-		lvlMusic.stop();
-		for (int i = 0; i < height; i++)
-		{
-			delete[] lvl[i];
-		}
-		delete[] lvl;
-		return 1;
-	}
+	// Build the fixed, hand-authored platform layout.
+	place_hardcoded_map(lvl);
 
 	Event ev;
 	// main loop
 	while (window.isOpen())
 	{
+		decrement_game_timer(game_time_seconds, game_time_frame_counter);
+
 		while (window.pollEvent(ev))
 		{
 			if (ev.type == Event::Closed)
 			{
 				window.close();
-			}
-
-			if (ev.type == Event::KeyPressed)
-			{
 			}
 		}
 
@@ -523,9 +924,9 @@ int main()
 		// Moving left and right + crouching
 		float old_x = player_x;
 
-		bool left_held = Keyboard::isKeyPressed(Keyboard::Left) || Keyboard::isKeyPressed(Keyboard::A);
-		bool right_held = Keyboard::isKeyPressed(Keyboard::Right) || Keyboard::isKeyPressed(Keyboard::D);
-		crouch_held = (Keyboard::isKeyPressed(Keyboard::Down) || Keyboard::isKeyPressed(Keyboard::S) || Keyboard::isKeyPressed(Keyboard::LControl)) ? 1 : 0;
+		bool left_held = Keyboard::isKeyPressed(Keyboard::A);
+		bool right_held = Keyboard::isKeyPressed(Keyboard::D);
+		crouch_held = Keyboard::isKeyPressed(Keyboard::S)  ? 1 : 0;
 
 		if (left_held && !right_held)
 			move_dir = -1;
@@ -559,51 +960,292 @@ int main()
 			player_x = old_x;
 		}
 
-		float camera_x = max(0.0f, min(level_pixel_width - screen_x,
-			player_x + PlayerWidth / 2.0f - screen_x / 2.0f));
-		background_scroll_x = max(0.0f, min(static_cast<float>(max_background_scroll),
-			camera_x / bg_scale_x));
-		bgSprite.setTextureRect(IntRect(
-			static_cast<int>(background_scroll_x), 0, bg_view_width, bg_texture_height));
+		if (move_dir > 0 && current_frame < frame_count - 1 &&
+			player_x + PlayerWidth >= (current_frame + 1) * frame_width)
+		{
+			current_frame++;
+			player_x = static_cast<float>(current_frame * frame_width);
+		}
+		else if (move_dir < 0 && current_frame > 0 &&
+			player_x <= current_frame * frame_width)
+		{
+			player_x = static_cast<float>(current_frame * frame_width - PlayerWidth);
+			current_frame--;
+		}
+
+		if (current_frame == frame_count - 1 &&
+			player_x > level_pixel_width - PlayerWidth)
+		{
+			player_x = level_pixel_width - PlayerWidth;
+		}
+
+		float camera_x = static_cast<float>(current_frame * frame_width);
+		int bg_left = (bg_texture_width - bg_view_width) * current_frame / (frame_count - 1);
+		bgSprite.setTextureRect(IntRect(bg_left, 0, bg_view_width, bg_texture_height));
 
 		// Jumping logic
-		bool want_jump = Keyboard::isKeyPressed(Keyboard::Space) ||
-			Keyboard::isKeyPressed(Keyboard::W) ||
-			Keyboard::isKeyPressed(Keyboard::Up);
+		// Space is now used for shooting so jumping only uses W and Up, done by fateh
+		bool want_jump = Keyboard::isKeyPressed(Keyboard::W);
 		if (want_jump && onGround)
 		{
 			velocityY = jump_power;
 			onGround = false;
+			crouch_held = 0;
+			anim_state = 1;
+			frame_index = 5;
+			frame_tick = 0;
 		}
 
 		window.clear();
 
 		display_level(window, lvl, bgTex, bgSprite, blockTexture, blockSprite, steelTexture, steelSprite,
+			crumblingSprite,
 			height, width, cell_size, hud_height, camera_x);
-		player_gravity(lvl, offset_y, velocityY, onGround, gravity, terminal_Velocity, player_x, player_y, cell_size, hud_height, PlayerHeight, PlayerWidth, height, width);
+		player_gravity(lvl, velocityY, onGround, gravity, terminal_Velocity, player_x, player_y, cell_size, hud_height, PlayerHeight, PlayerWidth, height, width);
+		update_crumbling_blocks(lvl, crumbling_block_timers, onGround, player_x, player_y,
+			PlayerWidth, PlayerHeight, cell_size, hud_height, height, width);
 		show_jump(onGround, frame_index);
 
-		PlayerSprite.setTexture(spriteFrames[frame_index], true);
-		float sprite_y = player_y + PlayerHeight - spriteFrames[frame_index].getSize().y * base_scale_y;
-		// player facin and showup
-		if (facing == -1)
+		// Count down the hurt timer, done by fateh
+		if (damage_cooldown > 0)
 		{
-			PlayerSprite.setScale(-base_scale_x, base_scale_y);
-			PlayerSprite.setPosition(player_x + PlayerWidth - camera_x, sprite_y);
+			damage_cooldown--;
 		}
-		else
+
+		// Q switches between the magnum and the whip, it counts only once per press, done by fateh
+		bool q_down = Keyboard::isKeyPressed(Keyboard::Q);
+		if (q_down && !q_was_down)
 		{
-			PlayerSprite.setScale(base_scale_x, base_scale_y);
-			PlayerSprite.setPosition(player_x - camera_x, sprite_y);
+			if (current_weapon == 0)
+			{
+				current_weapon = 1;
+			}
+			else if (magnum_ammo > 0)
+			{
+				current_weapon = 0;
+			}
 		}
+		q_was_down = q_down;
+
+		// Count down the time between shots and the whip swing, done by fateh
+		if (shoot_cooldown > 0)
+		{
+			shoot_cooldown--;
+		}
+		if (whip_timer > 0)
+		{
+			whip_timer--;
+		}
+		if (gun_timer > 0)
+		{
+			gun_timer--;
+		}
+		if (throw_timer > 0)
+		{
+			throw_timer--;
+		}
+
+		// Space uses the chosen weapon: the magnum shoots a bullet, the whip swings, done by fateh
+		if (Keyboard::isKeyPressed(Keyboard::Space) && shoot_cooldown == 0 && health > 0)
+		{
+			if (current_weapon == 0 && magnum_ammo > 0)
+			{
+				float bullet_h = (float)bulletTex.getSize().y;
+
+				// The gun is lower down when the player is crouching, done by fateh
+				float gun_y = player_y + 34;
+				if (crouch_held == 1)
+				{
+					gun_y = player_y + 60;
+				}
+
+				// Bullet starts just in front of the player, done by fateh
+				float gun_x = player_x + PlayerWidth;
+				if (facing == -1)
+				{
+					gun_x = player_x - bulletTex.getSize().x;
+				}
+
+				spawn_bullet(bulletX, bulletY, bulletDir, bulletActive, gun_x, gun_y - bullet_h / 2, facing);
+				magnum_ammo = magnum_ammo - 1;
+				shoot_cooldown = 25;
+				gun_timer = 12;
+				gun_dir = facing;
+				gun_crouching = crouch_held;
+				gun_aerial = onGround ? 0 : 1;
+
+				// When the magnum is empty go to the whip, done by fateh
+				if (magnum_ammo == 0)
+				{
+					current_weapon = 1;
+				}
+			}
+			else if (current_weapon == 1 && whip_timer == 0)
+			{
+				// Remember the direction and if the player is crouching, they stay the same for the whole swing, done by fateh
+				whip_timer = whip_total_frames;
+				whip_dir = facing;
+				whip_crouching = crouch_held;
+				shoot_cooldown = 25;
+			}
+		}
+
+		// G throws a grenade, it counts only once per press, done by fateh
+		bool g_down = Keyboard::isKeyPressed(Keyboard::G);
+		if (g_down && !g_was_down && grenades_left > 0 && health > 0)
+		{
+			float throw_y = player_y + 20;
+			if (crouch_held == 1)
+			{
+				throw_y = player_y + 50;
+			}
+			float throw_x = player_x + PlayerWidth / 2 - 8 + facing * 20;
+
+			if (spawn_grenade(grenadeX, grenadeY, grenadeVX, grenadeVY, grenadeState, grenadeTimer, throw_x, throw_y, facing))
+			{
+				grenades_left = grenades_left - 1;
+				throw_timer = 20;
+				throw_dir = facing;
+				throw_crouching = crouch_held;
+				throw_aerial = onGround ? 0 : 1;
+			}
+		}
+		g_was_down = g_down;
+
+		// Move the bullets and the grenades, done by fateh
+		update_bullets(lvl, bulletX, bulletY, bulletDir, bulletActive, bullet_speed, bulletTex,
+			cell_size, hud_height, height, width, camera_x);
+		update_grenades(lvl, grenadeX, grenadeY, grenadeVX, grenadeVY, grenadeState, grenadeTimer,
+			cell_size, hud_height, height, width);
+
+		// Normally the walking, standing or jumping picture is drawn, done by fateh
+		int draw_index = frame_index;
+		int draw_dir = facing;
+
+		// While the whip swings, the whip pictures from the sprite set are drawn instead, done by fateh
+		if (whip_timer > 0)
+		{
+			// Which of the 5 whip pictures to show right now (0 to 4), done by fateh
+			int whip_step = (whip_total_frames - whip_timer) / whip_picture_delay;
+			if (whip_step > whip_picture_count - 1)
+			{
+				whip_step = whip_picture_count - 1;
+			}
+
+			draw_dir = whip_dir;
+			if (whip_crouching == 1)
+			{
+				// Crouching whip, done by fateh
+				draw_index = 35 + whip_step;
+			}
+			else
+			{
+				// Standing or running whip, done by fateh
+				draw_index = 13 + whip_step;
+			}
+		}
+		else if (gun_timer > 0)
+		{
+			int gun_step = gun_timer > 6 ? 0 : 1;
+			draw_dir = gun_dir;
+
+			if (gun_aerial == 1)
+			{
+				draw_index = 42 + gun_step;
+			}
+			else if (gun_crouching == 1)
+			{
+				draw_index = 44 + gun_step;
+			}
+			else
+			{
+				draw_index = 40 + gun_step;
+			}
+		}
+		else if (throw_timer > 0)
+		{
+			int throw_step = (20 - throw_timer) / 5;
+			if (throw_step > 3)
+			{
+				throw_step = 3;
+			}
+			draw_dir = throw_dir;
+
+			if (throw_aerial == 1)
+			{
+				draw_index = 51 + throw_step;
+			}
+			else if (throw_crouching == 1)
+			{
+				draw_index = 55 + throw_step;
+			}
+			else
+			{
+				draw_index = 46 + throw_step;
+			}
+		}
+
+		PlayerSprite.setTexture(spriteFrames[draw_index], true);
+		int frame_width = spriteFrames[draw_index].getSize().x;
+		int frame_height = spriteFrames[draw_index].getSize().y;
+		int sprite_origin_y = frame_height;
+		// The crouch frames have transparent padding below the character.
+		switch (draw_index)
+		{
+		case 8:
+		case 9:
+			sprite_origin_y = 27;
+			break;
+		case 10:
+		case 11:
+		case 12:
+			sprite_origin_y = 28;
+			break;
+		}
+		PlayerSprite.setOrigin(frame_width / 2.0f, static_cast<float>(sprite_origin_y));
+		PlayerSprite.setScale(draw_dir * base_scale_x, base_scale_y);
+		PlayerSprite.setPosition(player_x + PlayerWidth / 2.0f - camera_x,
+			player_y + PlayerHeight);
 		window.draw(PlayerSprite);
+
+		// Draw the bullets and grenades after the player, done by fateh
+		draw_bullets(window, bulletSprite, bulletTex, bulletX, bulletY, bulletDir, bulletActive, camera_x);
+		draw_grenades(window, grenadeSprite, explosionSprite, explosionTex, grenadeX, grenadeY, grenadeState, camera_x);
+
+
 		window.draw(scoreboard);
+
+		// Update the health number on the HUD and draw it, done by fateh
+		healthText.setString(to_string(health));
+		window.draw(healthText);
+		timeText.setString(to_string(game_time_seconds));
+		window.draw(timeText);
+
+		// Draw the weapon icons and their ammo in the hud, the weapon in your hand is yellow, done by fateh
+		weaponText[0].setString("Q:" + to_string(magnum_ammo));
+		weaponText[1].setString("Q:INF");
+		weaponText[2].setString("G:" + to_string(grenades_left));
+		for (int i = 0; i < 3; i++)
+		{
+			if (i == current_weapon)
+			{
+				weaponText[i].setFillColor(Color::Yellow);
+			}
+			else
+			{
+				weaponText[i].setFillColor(Color::White);
+			}
+
+			window.draw(iconSprite[i]);
+			window.draw(weaponText[i]);
+		}
 
 		window.display();
 	}
 
 	// stopping music and deleting level array
 	lvlMusic.stop();
+	delete[] crumbling_block_timers;
 	for (int i = 0; i < height; i++)
 	{
 		delete[] lvl[i];
