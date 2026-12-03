@@ -1,6 +1,5 @@
 #include <iostream>
 #include <fstream>
-#include <string> // needed to turn the health number into text, done by fateh
 #include <cmath>
 #include <SFML/Graphics.hpp>
 #include <SFML/Audio.hpp>
@@ -17,7 +16,36 @@ const int max_bullets = 10;
 
 // The player only has 3 grenades so 3 slots are enough, done by fateh
 const int max_grenades = 3;
-const int temporary_block_lifetime = 60;
+const int temporary_block_lifetime = 30;
+
+void int_to_chars(int value, char* output)
+{
+	bool negative = value < 0;
+	unsigned int magnitude = static_cast<unsigned int>(value);
+	if (negative)
+	{
+		magnitude = 0u - magnitude;
+	}
+
+	char reversed_digits[sizeof(int) * 3 + 1];
+	int digit_count = 0;
+	do
+	{
+		reversed_digits[digit_count++] = static_cast<char>('0' + magnitude % 10);
+		magnitude /= 10;
+	} while (magnitude > 0);
+
+	int output_index = 0;
+	if (negative)
+	{
+		output[output_index++] = '-';
+	}
+	while (digit_count > 0)
+	{
+		output[output_index++] = reversed_digits[--digit_count];
+	}
+	output[output_index] = '\0';
+}
 
 void decrement_game_timer(int& seconds_left, int& frame_counter)
 {
@@ -286,8 +314,8 @@ void display_level(RenderWindow& window, char** lvl, Texture& bgTex, Sprite& bgS
 			}
 			else if (lvl[i][j] == 'T')
 			{
-				steelSprite.setPosition(j * cell_size - camera_x, i * cell_size + hud_height);
-				window.draw(steelSprite);
+				crumblingSprite.setPosition(j * cell_size - camera_x, i * cell_size + hud_height);
+				window.draw(crumblingSprite);
 			}
 			else if (lvl[i][j] == 'C')
 			{
@@ -298,11 +326,23 @@ void display_level(RenderWindow& window, char** lvl, Texture& bgTex, Sprite& bgS
 	}
 }
 
-// Puts hand-made blocks ('#') into the level on the right side of the start, done by fateh
-// Row 12 is the floor, so row 11 is the row you stand on, done by fateh
-// Every step up is only 1 block high so the player can always jump onto it, done by fateh
+// Adds a broken-up lower route; the gaps let the player fall through.
 void place_hardcoded_map(char** lvl)
 {
+	for (int col = 0; col <= 4; col++) lvl[11][col] = 'S';
+	for (int col = 7; col <= 11; col++) lvl[11][col] = 'S';
+	for (int col = 14; col <= 18; col++) lvl[11][col] = 'S';
+	for (int col = 21; col <= 26; col++) lvl[11][col] = 'S';
+	for (int col = 29; col <= 34; col++) lvl[11][col] = 'S';
+	for (int col = 37; col <= 43; col++) lvl[11][col] = 'S';
+	for (int col = 46; col <= 53; col++) lvl[11][col] = 'S';
+	for (int col = 56; col <= 64; col++) lvl[11][col] = 'S';
+	for (int col = 67; col <= 74; col++) lvl[11][col] = 'S';
+	for (int col = 77; col <= 82; col++) lvl[11][col] = 'S';
+	for (int col = 85; col <= 92; col++) lvl[11][col] = 'S';
+	for (int col = 93; col <= 100; col++) lvl[11][col] = 'S';
+	for (int col = 103; col < 107; col++) lvl[11][col] = 'S';
+
 	// A short stepped route on the left side.
 	lvl[11][10] = 'S';
 	lvl[11][11] = 'S';
@@ -352,8 +392,6 @@ void place_hardcoded_map(char** lvl)
 	lvl[10][63] = 'S';
 	lvl[10][64] = 'S';
 
-	lvl[11][75] = 'S';
-	lvl[11][76] = 'S';
 	lvl[10][77] = 'S';
 	lvl[10][78] = 'S';
 	lvl[9][79] = 'T';
@@ -371,9 +409,66 @@ void place_hardcoded_map(char** lvl)
 	lvl[10][100] = 'S';
 }
 
+void reset_level_map(char** lvl, int timers[], int height, int width)
+{
+	for (int row = 0; row < height; row++)
+	{
+		for (int col = 0; col < width; col++)
+		{
+			lvl[row][col] = ' ';
+			timers[row * width + col] = 0;
+		}
+	}
+	place_hardcoded_map(lvl);
+}
 
 
+bool respawn_actor_on_previous_block(char** lvl, float& actor_x, float& actor_y,
+	float& velocity_y, bool& on_ground, int actor_health, int actor_width,
+	int actor_height, int cell_size, int hud_height, int height, int width,
+	float last_safe_x, bool has_last_safe_position)
+{
+	if (actor_health <= 0 || actor_y + actor_height < screen_y)
+	{
+		return false;
+	}
 
+	for (int location = 0; location < 2; location++)
+	{
+		if (location == 1 && (!has_last_safe_position || last_safe_x == actor_x))
+		{
+			continue;
+		}
+
+		float candidate_x = location == 0 ? actor_x : last_safe_x;
+		float foot_x[3] = {
+			candidate_x + 5,
+			candidate_x + actor_width / 2.0f,
+			candidate_x + actor_width - 5
+		};
+
+		// The bottom row is intentionally empty; search upward from the row before it.
+		for (int row = height - 2; row >= 0; row--)
+		{
+			for (int i = 0; i < 3; i++)
+			{
+				int col = static_cast<int>(foot_x[i]) / cell_size;
+				if (col >= 0 && col < width &&
+					is_block(foot_x[i], static_cast<float>(row * cell_size),
+						cell_size, height, width, lvl))
+				{
+					actor_x = candidate_x;
+					actor_y = static_cast<float>(row * cell_size + hud_height - actor_height);
+					velocity_y = 0;
+					on_ground = true;
+					return true;
+				}
+			}
+		}
+	}
+
+	return false;
+}
 
 // Puts a new magnum bullet in the first free slot of the bullet arrays, done by fateh
 void spawn_bullet(float bulletX[], float bulletY[], int bulletDir[], bool bulletActive[], float x, float y, int dir)
@@ -389,6 +484,7 @@ void spawn_bullet(float bulletX[], float bulletY[], int bulletDir[], bool bullet
 			return;
 		}
 	}
+
 }
 
 // Moves every bullet and removes the ones that hit a block or leave the screen, done by fateh
@@ -734,9 +830,9 @@ int main()
 		static_cast<float>(screen_y) / bg_texture_height);
 	bgSprite.setTextureRect(IntRect(0, 0, bg_view_width, bg_texture_height));
 
-	if (!blockTexture.loadFromFile("Data/block1.png"))
+	if (!blockTexture.loadFromFile("Data/steel_block.png"))
 	{
-		cerr << "Failed to load Data/block1.png." << endl;
+		cerr << "Failed to load Data/steel_block.png." << endl;
 		return 1;
 	}
 	blockSprite.setTexture(blockTexture);
@@ -764,9 +860,9 @@ int main()
 	// Music initialisation
 	Music lvlMusic;
 
-	if (!lvlMusic.openFromFile("Data/mus.ogg"))
+	if (!lvlMusic.openFromFile("Data/mus.mp3"))
 	{
-		cerr << "Failed to load Data/mus.ogg." << endl;
+		cerr << "Failed to load Data/mus.mp3." << endl;
 		return 1;
 	}
 	lvlMusic.setVolume(20);
@@ -774,8 +870,10 @@ int main()
 	lvlMusic.play();
 
 	// player data
-	float player_x = 0;
-	float player_y = 60;
+	const float level_one_spawn_x = 0;
+	const float level_one_spawn_y = 60;
+	float player_x = level_one_spawn_x;
+	float player_y = level_one_spawn_y;
 	int current_frame = 0;
 	float speed = 4.0f;          // Left/right walk speed
 	float crouch_speed = 2.0f;   // Left/right crouch-run speed
@@ -788,11 +886,12 @@ int main()
 
 	// Frames left before the player can be hurt again, stops losing all health in one touch, done by fateh
 	int damage_cooldown = 0;
+	bool bottom_edge_damage_latched = false;
 
-	// Weapon data, done by fateh
-	int current_weapon = 0;        // 0 = .44 magnum, 1 = whip, switched with Q, done by fateh
+	// Weapon data; Q cycles weapons and Space uses the selected weapon.
+	int current_weapon = 0;        // 0 = .44 magnum, 1 = whip, 2 = grenades
 	int magnum_ammo = 15;          // the magnum only has 15 bullets, done by fateh
-	int grenades_left = 3;         // only 3 grenades, thrown with G, done by fateh
+	int grenades_left = 3;         // only 3 grenades
 	float bullet_speed = 14;       // pixels the magnum bullet moves every frame, done by fateh
 	int shoot_cooldown = 0;        // frames to wait before the next shot or whip swing, done by fateh
 	int whip_timer = 0;            // frames left of the whip swing, 0 means the whip is not out, done by fateh
@@ -813,9 +912,8 @@ int main()
 	int whip_dir = 1;                    // direction the player was facing when the swing started, done by fateh
 	int whip_crouching = 0;              // 1 if the swing started while crouching, done by fateh
 
-	// The keys Q and G only count once per press, so the old state of the key is remembered, done by fateh
+	// Q only switches weapons once per press.
 	bool q_was_down = false;
-	bool g_was_down = false;
 
 	// Magnum bullet arrays, one slot per bullet, done by fateh
 	float bulletX[max_bullets];
@@ -870,9 +968,9 @@ int main()
 	int PlayerHeight = 96;
 	int PlayerWidth = 54;
 // player texture load
-	if (!PlayerTexture.loadFromFile("Data/player.png"))
+	if (!PlayerTexture.loadFromFile("Data/hart_01.png"))
 	{
-		cerr << "Failed to load Data/player.png." << endl;
+		cerr << "Failed to load Data/hart_01.png." << endl;
 		return 1;
 	}
 	PlayerSprite.setTexture(PlayerTexture);
@@ -893,13 +991,10 @@ int main()
 		}
 	}
 
-	for (int j = 0; j < width; j += 1)
-	{
-		lvl[height - 1][j] = 'S';
-	}
-
 	// Build the fixed, hand-authored platform layout.
-	place_hardcoded_map(lvl);
+	reset_level_map(lvl, crumbling_block_timers, height, width);
+	float last_safe_x = player_x;
+	bool has_last_safe_position = false;
 
 	Event ev;
 	// main loop
@@ -921,12 +1016,12 @@ int main()
 			window.close();
 		}
 
-		// Moving left and right + crouching
+		// Moving left and right + grounded crouching
 		float old_x = player_x;
 
 		bool left_held = Keyboard::isKeyPressed(Keyboard::A);
 		bool right_held = Keyboard::isKeyPressed(Keyboard::D);
-		crouch_held = Keyboard::isKeyPressed(Keyboard::S)  ? 1 : 0;
+		crouch_held = (Keyboard::isKeyPressed(Keyboard::S) && onGround) ? 1 : 0;
 
 		if (left_held && !right_held)
 			move_dir = -1;
@@ -997,14 +1092,123 @@ int main()
 		}
 
 		window.clear();
-
-		display_level(window, lvl, bgTex, bgSprite, blockTexture, blockSprite, steelTexture, steelSprite,
-			crumblingSprite,
-			height, width, cell_size, hud_height, camera_x);
 		player_gravity(lvl, velocityY, onGround, gravity, terminal_Velocity, player_x, player_y, cell_size, hud_height, PlayerHeight, PlayerWidth, height, width);
+		if (!onGround)
+		{
+			crouch_held = 0;
+			whip_crouching = 0;
+			if (gun_timer > 0)
+			{
+				gun_crouching = 0;
+				gun_aerial = 1;
+			}
+			if (throw_timer > 0)
+			{
+				throw_crouching = 0;
+				throw_aerial = 1;
+			}
+			if (anim_state == 2 || anim_state == 3)
+			{
+				anim_state = 0;
+				frame_index = 0;
+				frame_tick = 0;
+			}
+		}
+		bool at_bottom_edge = player_y + PlayerHeight >= screen_y;
+		if (!at_bottom_edge)
+		{
+			bottom_edge_damage_latched = false;
+		}
+		else if (!bottom_edge_damage_latched)
+		{
+			health--;
+			bottom_edge_damage_latched = true;
+		}
+
+		bool respawned = false;
+		if (health > 0)
+		{
+			respawned = respawn_actor_on_previous_block(lvl, player_x, player_y, velocityY, onGround,
+				health, PlayerWidth, PlayerHeight, cell_size, hud_height, height, width,
+				last_safe_x, has_last_safe_position);
+		}
+
+		bool level_restarted = false;
+		if (health <= 0)
+		{
+			level_restarted = true;
+			health = 10;
+			player_x = level_one_spawn_x;
+			player_y = level_one_spawn_y;
+			current_frame = 0;
+			camera_x = 0;
+			bgSprite.setTextureRect(IntRect(0, 0, bg_view_width, bg_texture_height));
+			game_time_seconds = 250;
+			game_time_frame_counter = 0;
+			current_weapon = 0;
+			magnum_ammo = 15;
+			grenades_left = 3;
+			velocityY = 0;
+			onGround = false;
+			reset_level_map(lvl, crumbling_block_timers, height, width);
+			last_safe_x = level_one_spawn_x;
+			has_last_safe_position = false;
+			bottom_edge_damage_latched = false;
+			facing = 1;
+			anim_state = 0;
+			frame_index = 0;
+			frame_tick = 0;
+			crouch_held = 0;
+			damage_cooldown = 0;
+			shoot_cooldown = 0;
+			whip_timer = 0;
+			gun_timer = 0;
+			throw_timer = 0;
+			gun_dir = 1;
+			gun_crouching = 0;
+			gun_aerial = 0;
+			throw_dir = 1;
+			throw_crouching = 0;
+			throw_aerial = 0;
+			whip_dir = 1;
+			whip_crouching = 0;
+			q_was_down = Keyboard::isKeyPressed(Keyboard::Q);
+
+			for (int i = 0; i < max_bullets; i++)
+			{
+				bulletX[i] = 0;
+				bulletY[i] = 0;
+				bulletDir[i] = 1;
+				bulletActive[i] = false;
+			}
+			for (int i = 0; i < max_grenades; i++)
+			{
+				grenadeX[i] = 0;
+				grenadeY[i] = 0;
+				grenadeVX[i] = 0;
+				grenadeVY[i] = 0;
+				grenadeState[i] = 0;
+				grenadeTimer[i] = 0;
+			}
+		}
+		if (respawned)
+		{
+			current_frame = static_cast<int>(player_x / frame_width);
+			if (current_frame >= frame_count) current_frame = frame_count - 1;
+			camera_x = static_cast<float>(current_frame * frame_width);
+			bg_left = (bg_texture_width - bg_view_width) * current_frame / (frame_count - 1);
+			bgSprite.setTextureRect(IntRect(bg_left, 0, bg_view_width, bg_texture_height));
+		}
+		if (onGround)
+		{
+			last_safe_x = player_x;
+			has_last_safe_position = true;
+		}
 		update_crumbling_blocks(lvl, crumbling_block_timers, onGround, player_x, player_y,
 			PlayerWidth, PlayerHeight, cell_size, hud_height, height, width);
 		show_jump(onGround, frame_index);
+		display_level(window, lvl, bgTex, bgSprite, blockTexture, blockSprite, steelTexture, steelSprite,
+			crumblingSprite, height, width, cell_size, hud_height, camera_x);
 
 		// Count down the hurt timer, done by fateh
 		if (damage_cooldown > 0)
@@ -1012,17 +1216,18 @@ int main()
 			damage_cooldown--;
 		}
 
-		// Q switches between the magnum and the whip, it counts only once per press, done by fateh
+		// Q cycles to the next weapon that still has ammunition.
 		bool q_down = Keyboard::isKeyPressed(Keyboard::Q);
-		if (q_down && !q_was_down)
+		if (q_down && !q_was_down && !level_restarted)
 		{
-			if (current_weapon == 0)
+			for (int i = 0; i < 3; i++)
 			{
-				current_weapon = 1;
-			}
-			else if (magnum_ammo > 0)
-			{
-				current_weapon = 0;
+				current_weapon = (current_weapon + 1) % 3;
+				if ((current_weapon != 0 || magnum_ammo > 0) &&
+					(current_weapon != 2 || grenades_left > 0))
+				{
+					break;
+				}
 			}
 		}
 		q_was_down = q_down;
@@ -1046,7 +1251,8 @@ int main()
 		}
 
 		// Space uses the chosen weapon: the magnum shoots a bullet, the whip swings, done by fateh
-		if (Keyboard::isKeyPressed(Keyboard::Space) && shoot_cooldown == 0 && health > 0)
+		if (Keyboard::isKeyPressed(Keyboard::Space) && shoot_cooldown == 0 &&
+			health > 0 && !level_restarted)
 		{
 			if (current_weapon == 0 && magnum_ammo > 0)
 			{
@@ -1088,29 +1294,23 @@ int main()
 				whip_crouching = crouch_held;
 				shoot_cooldown = 25;
 			}
-		}
-
-		// G throws a grenade, it counts only once per press, done by fateh
-		bool g_down = Keyboard::isKeyPressed(Keyboard::G);
-		if (g_down && !g_was_down && grenades_left > 0 && health > 0)
-		{
-			float throw_y = player_y + 20;
-			if (crouch_held == 1)
+			else if (current_weapon == 2 && grenades_left > 0)
 			{
-				throw_y = player_y + 50;
-			}
-			float throw_x = player_x + PlayerWidth / 2 - 8 + facing * 20;
+				float throw_y = player_y + (crouch_held == 1 ? 50 : 20);
+				float throw_x = player_x + PlayerWidth / 2 - 8 + facing * 20;
 
-			if (spawn_grenade(grenadeX, grenadeY, grenadeVX, grenadeVY, grenadeState, grenadeTimer, throw_x, throw_y, facing))
-			{
-				grenades_left = grenades_left - 1;
-				throw_timer = 20;
-				throw_dir = facing;
-				throw_crouching = crouch_held;
-				throw_aerial = onGround ? 0 : 1;
+				if (spawn_grenade(grenadeX, grenadeY, grenadeVX, grenadeVY,
+					grenadeState, grenadeTimer, throw_x, throw_y, facing))
+				{
+					grenades_left--;
+					shoot_cooldown = 25;
+					throw_timer = 20;
+					throw_dir = facing;
+					throw_crouching = crouch_held;
+					throw_aerial = onGround ? 0 : 1;
+				}
 			}
 		}
-		g_was_down = g_down;
 
 		// Move the bullets and the grenades, done by fateh
 		update_bullets(lvl, bulletX, bulletY, bulletDir, bulletActive, bullet_speed, bulletTex,
@@ -1216,15 +1416,23 @@ int main()
 		window.draw(scoreboard);
 
 		// Update the health number on the HUD and draw it, done by fateh
-		healthText.setString(to_string(health));
+		char numeric_text[sizeof(int) * 3 + 2];
+		int_to_chars(health, numeric_text);
+		healthText.setString(numeric_text);
 		window.draw(healthText);
-		timeText.setString(to_string(game_time_seconds));
+		int_to_chars(game_time_seconds, numeric_text);
+		timeText.setString(numeric_text);
 		window.draw(timeText);
 
 		// Draw the weapon icons and their ammo in the hud, the weapon in your hand is yellow, done by fateh
-		weaponText[0].setString("Q:" + to_string(magnum_ammo));
+		char weapon_text[sizeof(int) * 3 + 4];
+		weapon_text[0] = 'Q';
+		weapon_text[1] = ':';
+		int_to_chars(magnum_ammo, weapon_text + 2);
+		weaponText[0].setString(weapon_text);
 		weaponText[1].setString("Q:INF");
-		weaponText[2].setString("G:" + to_string(grenades_left));
+		int_to_chars(grenades_left, weapon_text + 2);
+		weaponText[2].setString(weapon_text);
 		for (int i = 0; i < 3; i++)
 		{
 			if (i == current_weapon)
