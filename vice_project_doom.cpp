@@ -19,6 +19,42 @@ const int max_grenades = 3;
 const int temporary_block_lifetime = 30;
 const int max_jump_warriors = 5;
 
+// Size of the warrior body, every hit check uses this same box, done by fateh
+const int warrior_width = 54;
+const int warrior_height = 96;
+
+// Spiked crawlers walk on platforms, flying insects hover along a flight path, every hit check uses these boxes
+const int max_crawlers = 4;
+const int max_flies = 6;
+const int crawler_width = 60;
+const int crawler_height = 64;
+const float crawler_scale = 1.5f;        // the crawler picture is 64 x 64 and is drawn 1.5 times bigger
+const float crawler_speed = 1.5f;
+const int fly_width = 66;
+const int fly_height = 44;
+const float fly_scale = 1.5f;            // the fly picture is 64 x 64 and is drawn 1.5 times bigger
+const float fly_speed = 2.0f;
+const int fly_patrol_range = 250;        // how far a fly flies to the left and to the right of where it appeared
+
+// Powerup values, done by fateh
+const int max_powerups = 12;
+const int powerup_ammo = 0;
+const int powerup_health = 1;
+const int powerup_time = 2;
+const int powerup_jump = 3;
+const int powerup_size = 64;
+const int max_health = 10;
+const int max_stored_health = 10;
+const int health_pickup_amount = 10;
+const int health_pickup_interval = 1500;   // 25 seconds at 60 frames per second, done by fateh
+const int health_pickup_life = 360;        // 6 seconds, done by fateh
+const int shield_frames = 240;             // 4 seconds of 75% less damage, done by fateh
+const int time_dilation_frames = 420;      // 7 seconds, done by fateh
+const int damage_boost_frames = 600;       // 10 seconds, done by fateh
+const int ammo_pickup_amount = 5;
+const int ammo_pickup_life = 600;          // a dropped ammo pickup stays 10 seconds, done by fateh
+const int ammo_drop_chance = 60;           // percent chance a killed spiked crawler drops ammo or a damage boost
+
 bool rectangles_overlap(float x1, float y1, float w1, float h1,
 	float x2, float y2, float w2, float h2);
 
@@ -520,6 +556,49 @@ bool respawn_actor_on_previous_block(char** lvl, float& actor_x, float& actor_y,
 	return false;
 }
 
+// Hurts the first active enemy of one group (crawlers or flies) that touches the given box, returns true if one was hit
+bool damage_first_enemy_in_group(int count, bool active[], int health[], float x[], float y[],
+	float enemy_w, float enemy_h, float hit_x, float hit_y, float hit_w, float hit_h, int damage)
+{
+	for (int i = 0; i < count; i++)
+	{
+		if (active[i] &&
+			rectangles_overlap(hit_x, hit_y, hit_w, hit_h, x[i], y[i], enemy_w, enemy_h))
+		{
+			health[i] -= damage;
+			if (health[i] <= 0)
+			{
+				health[i] = 0;
+				active[i] = false;
+			}
+			return true;
+		}
+	}
+	return false;
+}
+
+// Grenade blast on one group of enemies, uses up the damage the grenade has left
+void explode_on_group(int count, bool active[], int health[], float x[], float y[],
+	float enemy_w, float enemy_h, float blast_x, float blast_y, float blast_w, float blast_h,
+	int& remaining_damage)
+{
+	for (int i = 0; i < count && remaining_damage > 0; i++)
+	{
+		if (active[i] &&
+			rectangles_overlap(blast_x, blast_y, blast_w, blast_h, x[i], y[i], enemy_w, enemy_h))
+		{
+			int damage = health[i] < remaining_damage ? health[i] : remaining_damage;
+			health[i] -= damage;
+			remaining_damage -= damage;
+			if (health[i] <= 0)
+			{
+				health[i] = 0;
+				active[i] = false;
+			}
+		}
+	}
+}
+
 // Puts a new magnum bullet in the first free slot of the bullet arrays, done by fateh
 void spawn_bullet(float bulletX[], float bulletY[], float bulletStartX[], int bulletDir[], bool bulletActive[], float x, float y, int dir)
 {
@@ -541,7 +620,9 @@ void spawn_bullet(float bulletX[], float bulletY[], float bulletStartX[], int bu
 // Moves every bullet and removes the ones that hit a block or leave the screen, done by fateh
 void update_bullets(char** lvl, float bulletX[], float bulletY[], float bulletStartX[], int bulletDir[], bool bulletActive[],
 	float bullet_speed, Texture& bulletTex, bool warriorActive[], int warriorHealth[],
-	float warriorX[], float warriorY[], int warrior_damage,
+	float warriorX[], float warriorY[],
+	bool crawlerActive[], int crawlerHealth[], float crawlerX[], float crawlerY[],
+	bool flyActive[], int flyHealth[], float flyX[], float flyY[], int warrior_damage,
 	int cell_size, int hud_height, int height, int width, float camera_x)
 {
 	float bullet_w = (float)bulletTex.getSize().x;
@@ -556,10 +637,10 @@ void update_bullets(char** lvl, float bulletX[], float bulletY[], float bulletSt
 
 			for (int enemy = 0; enemy < max_jump_warriors; enemy++)
 			{
-				float warrior_left = warriorX[enemy] - 21.0f;
+				float warrior_left = warriorX[enemy];
 				if (warriorActive[enemy] &&
 					rectangles_overlap(bulletX[i], bulletY[i], bullet_w, bullet_h,
-						warrior_left, warriorY[enemy], 96.0f, 96.0f))
+						warrior_left, warriorY[enemy], warrior_width, warrior_height))
 				{
 					warriorHealth[enemy] -= warrior_damage;
 					if (warriorHealth[enemy] <= 0)
@@ -570,6 +651,20 @@ void update_bullets(char** lvl, float bulletX[], float bulletY[], float bulletSt
 					bulletActive[i] = false;
 					break;
 				}
+			}
+
+			// A bullet that is still flying can also hit a spiked crawler or a flying insect
+			if (bulletActive[i] &&
+				damage_first_enemy_in_group(max_crawlers, crawlerActive, crawlerHealth, crawlerX, crawlerY,
+					crawler_width, crawler_height, bulletX[i], bulletY[i], bullet_w, bullet_h, warrior_damage))
+			{
+				bulletActive[i] = false;
+			}
+			if (bulletActive[i] &&
+				damage_first_enemy_in_group(max_flies, flyActive, flyHealth, flyX, flyY,
+					fly_width, fly_height, bulletX[i], bulletY[i], bullet_w, bullet_h, warrior_damage))
+			{
+				bulletActive[i] = false;
 			}
 
 			if (!bulletActive[i]) continue;
@@ -651,7 +746,10 @@ bool spawn_grenade(float grenadeX[], float grenadeY[], float grenadeVX[], float 
 // Moves the grenades with gravity and explodes them on a block or when the fuse ends, done by fateh
 void update_grenades(char** lvl, float grenadeX[], float grenadeY[], float grenadeVX[], float grenadeVY[],
 	int grenadeState[], int grenadeTimer[], bool warriorActive[], int warriorHealth[],
-	float warriorX[], float warriorY[], Texture& explosionTex, int grenade_damage,
+	float warriorX[], float warriorY[],
+	bool crawlerActive[], int crawlerHealth[], float crawlerX[], float crawlerY[],
+	bool flyActive[], int flyHealth[], float flyX[], float flyY[],
+	Texture& explosionTex, int grenade_damage,
 	int cell_size, int hud_height, int height, int width)
 {
 	for (int i = 0; i < max_grenades; i++)
@@ -678,11 +776,11 @@ void update_grenades(char** lvl, float grenadeX[], float grenadeY[], float grena
 
 				for (int enemy = 0; enemy < max_jump_warriors && remaining_damage > 0; enemy++)
 				{
-					float warrior_left = warriorX[enemy] - 21.0f;
+					float warrior_left = warriorX[enemy];
 					if (warriorActive[enemy] &&
 						rectangles_overlap(explosion_left, explosion_top,
 							explosion_width, explosion_height,
-							warrior_left, warriorY[enemy], 96.0f, 96.0f))
+							warrior_left, warriorY[enemy], warrior_width, warrior_height))
 					{
 						int damage = warriorHealth[enemy] < remaining_damage
 							? warriorHealth[enemy]
@@ -696,6 +794,14 @@ void update_grenades(char** lvl, float grenadeX[], float grenadeY[], float grena
 						}
 					}
 				}
+
+				// The blast also kills spiked crawlers and flying insects
+				explode_on_group(max_crawlers, crawlerActive, crawlerHealth, crawlerX, crawlerY,
+					crawler_width, crawler_height, explosion_left, explosion_top,
+					explosion_width, explosion_height, remaining_damage);
+				explode_on_group(max_flies, flyActive, flyHealth, flyX, flyY,
+					fly_width, fly_height, explosion_left, explosion_top,
+					explosion_width, explosion_height, remaining_damage);
 			}
 		}
 		else if (grenadeState[i] == 2)
@@ -808,10 +914,290 @@ bool rectangles_overlap(float x1, float y1, float w1, float h1,
 		y1 + h1 > y2;
 }
 
+// Small random number generator so no extra library is needed, gives a number from 0 to limit - 1, done by fateh
+int random_number(unsigned int& state, int limit)
+{
+	state = state * 1664525u + 1013904223u;
+	return static_cast<int>((state >> 16) % static_cast<unsigned int>(limit));
+}
+
+// Takes health away from the player, while the shield is on only a quarter of the damage gets through, done by fateh
+void hurt_player(int& health, int& damage_quarters, int shield_timer, int amount)
+{
+	int quarters = amount * 4;
+	if (shield_timer > 0)
+	{
+		quarters = amount;
+	}
+
+	damage_quarters = damage_quarters + quarters;
+	while (damage_quarters >= 4)
+	{
+		health--;
+		damage_quarters = damage_quarters - 4;
+	}
+}
+
+// Heals the player up to max_health, whatever does not fit is kept for the next life, done by fateh
+void give_health(int& health, int& stored_health, int amount)
+{
+	int room = max_health - health;
+	if (room < 0)
+	{
+		room = 0;
+	}
+
+	int healed = amount < room ? amount : room;
+	health = health + healed;
+	stored_health = stored_health + (amount - healed);
+	if (stored_health > max_stored_health)
+	{
+		stored_health = max_stored_health;
+	}
+}
+
+// Empties every powerup slot, done by fateh
+void clear_powerups(int powerupType[], float powerupX[], float powerupY[], float powerupVY[],
+	int powerupLife[], bool powerupActive[])
+{
+	for (int i = 0; i < max_powerups; i++)
+	{
+		powerupType[i] = 0;
+		powerupX[i] = 0;
+		powerupY[i] = 0;
+		powerupVY[i] = 0;
+		powerupLife[i] = 0;
+		powerupActive[i] = false;
+	}
+}
+
+// Puts a powerup in the first free slot, life is the frames it stays (-1 means it never disappears), done by fateh
+bool spawn_powerup(int type, float x, float y, int life, int powerupType[], float powerupX[],
+	float powerupY[], float powerupVY[], int powerupLife[], bool powerupActive[])
+{
+	for (int i = 0; i < max_powerups; i++)
+	{
+		if (powerupActive[i] == false)
+		{
+			powerupType[i] = type;
+			powerupX[i] = x;
+			powerupY[i] = y;
+			powerupVY[i] = 0;
+			powerupLife[i] = life;
+			powerupActive[i] = true;
+			return true;
+		}
+	}
+	return false;
+}
+
+// The powerups that are placed by hand in the level, they stay until they are picked up, done by fateh
+void place_level_powerups(int cell_size, int hud_height, int powerupType[], float powerupX[],
+	float powerupY[], float powerupVY[], int powerupLife[], bool powerupActive[])
+{
+	float floor_y = static_cast<float>(11 * cell_size + hud_height - powerup_size);
+
+	// Double jump on the floor of the second screen, done by fateh
+	spawn_powerup(powerup_jump, static_cast<float>(24 * cell_size), floor_y, -1,
+		powerupType, powerupX, powerupY, powerupVY, powerupLife, powerupActive);
+
+	// Time dilation on the floor of the third and the fifth screen, done by fateh
+	spawn_powerup(powerup_time, static_cast<float>(50 * cell_size), floor_y, -1,
+		powerupType, powerupX, powerupY, powerupVY, powerupLife, powerupActive);
+	spawn_powerup(powerup_time, static_cast<float>(85 * cell_size), floor_y, -1,
+		powerupType, powerupX, powerupY, powerupVY, powerupLife, powerupActive);
+}
+
+// Health pickup appears on top of a random block of the screen the player is in, done by fateh
+bool spawn_random_health_pickup(char** lvl, unsigned int& random_state, int current_frame, int frame_width,
+	int cell_size, int hud_height, int height, int width, int powerupType[], float powerupX[],
+	float powerupY[], float powerupVY[], int powerupLife[], bool powerupActive[])
+{
+	int first_col = current_frame * frame_width / cell_size;
+	int cols_on_screen = frame_width / cell_size - 1;
+
+	for (int attempt = 0; attempt < 30; attempt++)
+	{
+		int col = first_col + 1 + random_number(random_state, cols_on_screen);
+		if (col >= width)
+		{
+			continue;
+		}
+
+		// Find the highest block in this column, done by fateh
+		for (int row = 0; row < height; row++)
+		{
+			char tile = lvl[row][col];
+			if (tile == '#' || tile == 'S' || tile == 'T' || tile == 'C')
+			{
+				if (row >= 1)
+				{
+					return spawn_powerup(powerup_health, static_cast<float>(col * cell_size),
+						static_cast<float>(row * cell_size + hud_height - powerup_size), health_pickup_life,
+						powerupType, powerupX, powerupY, powerupVY, powerupLife, powerupActive);
+				}
+				break;
+			}
+		}
+	}
+	return false;
+}
+
+// When a spiked crawler has been killed (not when it fell off the screen) it may drop the ammo / damage boost pickup
+void check_crawler_drops(bool crawlerSpawned[], bool crawlerActive[], int crawlerHealth[],
+	bool crawlerDropChecked[], float crawlerX[], float crawlerY[], unsigned int& random_state,
+	int powerupType[], float powerupX[], float powerupY[], float powerupVY[], int powerupLife[],
+	bool powerupActive[])
+{
+	for (int i = 0; i < max_crawlers; i++)
+	{
+		if (crawlerSpawned[i] && !crawlerActive[i] && crawlerHealth[i] <= 0 && !crawlerDropChecked[i])
+		{
+			crawlerDropChecked[i] = true;
+			if (random_number(random_state, 100) < ammo_drop_chance)
+			{
+				float drop_x = crawlerX[i] + crawler_width / 2.0f - powerup_size / 2.0f;
+				if (drop_x < 0)
+				{
+					drop_x = 0;
+				}
+				float drop_y = crawlerY[i] + crawler_height - powerup_size;
+				spawn_powerup(powerup_ammo, drop_x, drop_y, ammo_pickup_life,
+					powerupType, powerupX, powerupY, powerupVY, powerupLife, powerupActive);
+			}
+		}
+	}
+}
+
+// Powerups fall until they stand on a block, count down their life and disappear when it ends, done by fateh
+void update_powerups(char** lvl, float powerupX[], float powerupY[], float powerupVY[], int powerupLife[],
+	bool powerupActive[], int cell_size, int hud_height, int height, int width)
+{
+	for (int i = 0; i < max_powerups; i++)
+	{
+		if (!powerupActive[i]) continue;
+
+		if (powerupLife[i] > 0)
+		{
+			powerupLife[i]--;
+			if (powerupLife[i] == 0)
+			{
+				powerupActive[i] = false;
+				continue;
+			}
+		}
+
+		powerupY[i] = powerupY[i] + powerupVY[i];
+		float foot_y = powerupY[i] + powerup_size + 1 - hud_height;
+		float middle_x = powerupX[i] + powerup_size / 2.0f;
+
+		if (powerupVY[i] >= 0 && foot_y >= 0 && is_block(middle_x, foot_y, cell_size, height, width, lvl))
+		{
+			int row = static_cast<int>(foot_y) / cell_size;
+			powerupY[i] = static_cast<float>(row * cell_size + hud_height - powerup_size);
+			powerupVY[i] = 0;
+		}
+		else
+		{
+			powerupVY[i] = powerupVY[i] + 1;
+			if (powerupVY[i] > 12)
+			{
+				powerupVY[i] = 12;
+			}
+		}
+
+		// Fell out of the level, done by fateh
+		if (powerupY[i] >= screen_y)
+		{
+			powerupActive[i] = false;
+		}
+	}
+}
+
+// Returns the type of a powerup the player is touching (and removes it), or -1 if there is none, done by fateh
+int collect_powerup(float player_x, float player_y, int player_width, int player_height,
+	int powerupType[], float powerupX[], float powerupY[], bool powerupActive[])
+{
+	for (int i = 0; i < max_powerups; i++)
+	{
+		if (powerupActive[i] &&
+			rectangles_overlap(player_x, player_y, static_cast<float>(player_width), static_cast<float>(player_height),
+				powerupX[i], powerupY[i], static_cast<float>(powerup_size), static_cast<float>(powerup_size)))
+		{
+			powerupActive[i] = false;
+			return powerupType[i];
+		}
+	}
+	return -1;
+}
+
+// Draws the powerups in the level, they blink in their last 2 seconds, done by fateh
+void draw_powerups(RenderWindow& window, Sprite powerupSprite[], int powerupType[], float powerupX[],
+	float powerupY[], int powerupLife[], bool powerupActive[], float camera_x)
+{
+	for (int i = 0; i < max_powerups; i++)
+	{
+		if (!powerupActive[i]) continue;
+
+		if (powerupLife[i] >= 0 && powerupLife[i] < 120 && (powerupLife[i] / 8) % 2 == 0)
+		{
+			continue;
+		}
+
+		int type = powerupType[i];
+		powerupSprite[type].setPosition(powerupX[i] - camera_x, powerupY[i]);
+		window.draw(powerupSprite[type]);
+	}
+}
+
+// Small icons with the seconds left of every effect that is running, under the hud, done by fateh
+void draw_effect_hud(RenderWindow& window, Sprite powerupSprite[], Text effectText[], int time_dilation_timer,
+	int shield_timer, int damage_boost_timer, bool has_double_jump, int hud_height)
+{
+	int effect_icon[4] = { powerup_time, powerup_health, powerup_ammo, powerup_jump };
+	int effect_left[4] = { time_dilation_timer, shield_timer, damage_boost_timer, has_double_jump ? 1 : 0 };
+	int shown = 0;
+
+	for (int i = 0; i < 4; i++)
+	{
+		if (effect_left[i] <= 0) continue;
+
+		float slot_x = 24.0f + shown * 130.0f;
+		float slot_y = hud_height + 8.0f;
+
+		Sprite& icon = powerupSprite[effect_icon[i]];
+		icon.setScale(0.5f, 0.5f);
+		icon.setPosition(slot_x, slot_y);
+		window.draw(icon);
+		icon.setScale(1.0f, 1.0f);
+
+		if (i == 3)
+		{
+			effectText[i].setString("ON");
+		}
+		else
+		{
+			char number_text[16];
+			int_to_chars((effect_left[i] + 59) / 60, number_text);
+			int end = 0;
+			while (number_text[end] != '\0')
+			{
+				end++;
+			}
+			number_text[end] = 's';
+			number_text[end + 1] = '\0';
+			effectText[i].setString(number_text);
+		}
+		effectText[i].setPosition(slot_x + 38.0f, slot_y + 2.0f);
+		window.draw(effectText[i]);
+		shown++;
+	}
+}
+
 void update_jump_warriors(char** lvl, int timers[], int spawn_frame[],
 	bool spawned[], bool active[], int enemy_health[], bool on_ground[], float x[], float y[], float velocity_y[],
 	int jump_timer[], int facing[], int anim_frame[], int& damage_cooldown,
-	int& health, float player_x, float player_y,
+	int& health, int& damage_quarters, int shield_timer, float player_x, float player_y,
 	const int player_width, const int player_height,
 	int current_frame, const int cell_size, const int hud_height,
 	const int height, const int width)
@@ -899,10 +1285,10 @@ void update_jump_warriors(char** lvl, int timers[], int spawn_frame[],
 		}
 
 		if (rectangles_overlap(player_x, player_y, player_width, player_height,
-			x[i], y[i], 54.0f, 96.0f) &&
+			x[i], y[i], warrior_width, warrior_height) &&
 			damage_cooldown == 0)
 		{
-			health--;
+			hurt_player(health, damage_quarters, shield_timer, 1);
 			damage_cooldown = 60;
 		}
 	}
@@ -921,6 +1307,361 @@ void draw_jump_warriors(RenderWindow& window, Sprite& sprite1, Sprite& sprite2,
 			x[i] + 27 - camera_x - 32.0f * 1.5f * facing[i],
 			y[i] + 96 - 64.0f * 1.5f);
 		window.draw(warrior);
+	}
+}
+
+// Row of the highest steel platform in this column that has two free tiles above it, -1 if there is none
+int find_platform_row(char** lvl, int col, int width)
+{
+	if (col < 0 || col >= width) return -1;
+
+	for (int row = 11; row >= 8; row--)
+	{
+		if (lvl[row][col] == 'S' && lvl[row - 1][col] == ' ' && lvl[row - 2][col] == ' ')
+		{
+			return row;
+		}
+	}
+	return -1;
+}
+
+// Picks a random platform on the crawler's screen and puts the crawler on it, returns false if the screen has no platform
+bool place_crawler_on_platform(char** lvl, int spawn_frame, unsigned int& random_state, int frame_width,
+	int cell_size, int hud_height, int width, float& x, float& y)
+{
+	int first_col = spawn_frame * frame_width / cell_size;
+	int cols_on_screen = frame_width / cell_size;
+	int row = -1;
+	int col = 0;
+
+	for (int attempt = 0; attempt < 40 && row == -1; attempt++)
+	{
+		col = first_col + 2 + random_number(random_state, cols_on_screen - 4);
+		row = find_platform_row(lvl, col, width);
+	}
+
+	// Nothing found by luck, so look at every column of the screen one by one
+	for (int c = first_col + 2; c < first_col + cols_on_screen - 2 && row == -1; c++)
+	{
+		col = c;
+		row = find_platform_row(lvl, col, width);
+	}
+
+	if (row == -1) return false;
+
+	x = static_cast<float>(col * cell_size) + (cell_size - crawler_width) / 2.0f;
+	y = static_cast<float>(row * cell_size + hud_height - crawler_height);
+	return true;
+}
+
+// Spiked crawlers appear when the player reaches their screen, walk to and fro on their platform and hurt only by touching
+void update_crawlers(char** lvl, int spawn_frame[], bool spawned[], bool active[], int enemy_health[],
+	bool on_ground[], float x[], float y[], float velocity_y[], int dir[], int anim_frame[], int anim_tick[],
+	int& damage_cooldown, int& health, int& damage_quarters, int shield_timer,
+	float player_x, float player_y, const int player_width, const int player_height,
+	int current_frame, unsigned int& random_state, int frame_width, float level_width,
+	const int cell_size, const int hud_height, const int height, const int width)
+{
+	for (int i = 0; i < max_crawlers; i++)
+	{
+		if (!spawned[i] && spawn_frame[i] == current_frame)
+		{
+			spawned[i] = true;
+			enemy_health[i] = 10;
+			if (place_crawler_on_platform(lvl, spawn_frame[i], random_state, frame_width,
+				cell_size, hud_height, width, x[i], y[i]))
+			{
+				active[i] = true;
+				on_ground[i] = true;
+				velocity_y[i] = 0;
+				dir[i] = random_number(random_state, 2) == 0 ? -1 : 1;
+				anim_frame[i] = 0;
+				anim_tick[i] = 0;
+			}
+		}
+
+		if (!active[i]) continue;
+
+		// Walk forward, turn around at a wall, at the end of the platform or at the end of the level
+		float next_x = x[i] + dir[i] * crawler_speed;
+		float front_x = dir[i] == 1 ? next_x + crawler_width : next_x;
+		float front_foot_x = dir[i] == 1 ? next_x + crawler_width - 2 : next_x + 2;
+
+		bool turn = false;
+		if (next_x < 0 || next_x + crawler_width > level_width)
+		{
+			turn = true;
+		}
+		if (is_block(front_x, y[i] + crawler_height / 2 - hud_height, cell_size, height, width, lvl) ||
+			is_block(front_x, y[i] + crawler_height - 4 - hud_height, cell_size, height, width, lvl))
+		{
+			turn = true;
+		}
+		if (on_ground[i] &&
+			!is_block(front_foot_x, y[i] + crawler_height + 1 - hud_height, cell_size, height, width, lvl))
+		{
+			turn = true;
+		}
+
+		if (turn)
+		{
+			dir[i] = -dir[i];
+		}
+		else
+		{
+			x[i] = next_x;
+		}
+
+		// Gravity, so a crawler falls when the crumbling block under it breaks
+		y[i] += velocity_y[i];
+		on_ground[i] = false;
+
+		if (velocity_y[i] >= 0)
+		{
+			float foot_y = y[i] + crawler_height + 1 - hud_height;
+			bool hit_floor =
+				is_block(x[i] + 5, foot_y, cell_size, height, width, lvl) ||
+				is_block(x[i] + crawler_width / 2, foot_y, cell_size, height, width, lvl) ||
+				is_block(x[i] + crawler_width - 5, foot_y, cell_size, height, width, lvl);
+
+			if (hit_floor)
+			{
+				int row = static_cast<int>(foot_y) / cell_size;
+				if (row >= 0 && row < height)
+				{
+					y[i] = static_cast<float>(row * cell_size + hud_height - crawler_height);
+					velocity_y[i] = 0;
+					on_ground[i] = true;
+				}
+			}
+		}
+
+		if (!on_ground[i])
+		{
+			velocity_y[i] += 1;
+			if (velocity_y[i] > 20) velocity_y[i] = 20;
+		}
+
+		// Two pictures, switched every 10 frames
+		anim_tick[i]++;
+		if (anim_tick[i] >= 10)
+		{
+			anim_tick[i] = 0;
+			anim_frame[i] = 1 - anim_frame[i];
+		}
+
+		// A crawler that fell off the screen is gone (it does not count as killed)
+		if (y[i] + crawler_height >= screen_y)
+		{
+			active[i] = false;
+			continue;
+		}
+
+		if (rectangles_overlap(player_x, player_y, player_width, player_height,
+			x[i], y[i], crawler_width, crawler_height) &&
+			damage_cooldown == 0)
+		{
+			hurt_player(health, damage_quarters, shield_timer, 1);
+			damage_cooldown = 60;
+		}
+	}
+}
+
+// The crawler pictures face right, so scale -1 turns them to the left
+void draw_crawlers(RenderWindow& window, Sprite& sprite1, Sprite& sprite2,
+	bool active[], float x[], float y[], int anim_frame[], int dir[], float camera_x)
+{
+	for (int i = 0; i < max_crawlers; i++)
+	{
+		if (!active[i]) continue;
+
+		Sprite& crawler = anim_frame[i] == 0 ? sprite1 : sprite2;
+		crawler.setScale(dir[i] * crawler_scale, crawler_scale);
+		// The body in the picture is centred at x = 33 and its feet are at the bottom (y = 64)
+		crawler.setPosition(
+			x[i] + crawler_width / 2.0f - camera_x - 33.0f * crawler_scale * dir[i],
+			y[i] + crawler_height - 64.0f * crawler_scale);
+		window.draw(crawler);
+	}
+}
+
+// Flying insects appear when the player reaches their screen, then fly to and fro on a bobbing flight path
+void update_flies(int spawn_frame[], bool spawned[], bool active[], int enemy_health[],
+	float x[], float y[], float base_y[], float min_x[], float max_x[], int dir[], int timer[],
+	int anim_frame[], int anim_tick[],
+	int& damage_cooldown, int& health, int& damage_quarters, int shield_timer,
+	float player_x, float player_y, const int player_width, const int player_height,
+	int current_frame, unsigned int& random_state, int frame_width, float level_width)
+{
+	const float flight_heights[3] = { 490.0f, 570.0f, 650.0f };
+
+	for (int i = 0; i < max_flies; i++)
+	{
+		if (!spawned[i] && spawn_frame[i] == current_frame)
+		{
+			spawned[i] = true;
+			active[i] = true;
+			enemy_health[i] = 10;
+
+			// Somewhere on the screen, not right at its left edge where the player walks in
+			x[i] = static_cast<float>(current_frame * frame_width + 250 + random_number(random_state, frame_width - 500));
+			base_y[i] = flight_heights[random_number(random_state, 3)];
+			y[i] = base_y[i];
+			dir[i] = random_number(random_state, 2) == 0 ? -1 : 1;
+			timer[i] = random_number(random_state, 120);
+			anim_frame[i] = 0;
+			anim_tick[i] = 0;
+
+			min_x[i] = x[i] - fly_patrol_range;
+			if (min_x[i] < 0) min_x[i] = 0;
+			max_x[i] = x[i] + fly_patrol_range;
+			if (max_x[i] > level_width - fly_width) max_x[i] = level_width - fly_width;
+		}
+
+		if (!active[i]) continue;
+
+		x[i] += dir[i] * fly_speed;
+		if (x[i] <= min_x[i])
+		{
+			x[i] = min_x[i];
+			dir[i] = 1;
+		}
+		else if (x[i] >= max_x[i])
+		{
+			x[i] = max_x[i];
+			dir[i] = -1;
+		}
+
+		// Up and down movement: the timer counts up to 60 and back down, no extra library is needed
+		timer[i]++;
+		int phase = timer[i] % 120;
+		int up_down = phase < 60 ? phase : 120 - phase;
+		y[i] = base_y[i] + (up_down - 30) * 1.2f;
+
+		// The wings flap every 8 frames
+		anim_tick[i]++;
+		if (anim_tick[i] >= 8)
+		{
+			anim_tick[i] = 0;
+			anim_frame[i] = 1 - anim_frame[i];
+		}
+
+		if (rectangles_overlap(player_x, player_y, player_width, player_height,
+			x[i], y[i], fly_width, fly_height) &&
+			damage_cooldown == 0)
+		{
+			hurt_player(health, damage_quarters, shield_timer, 1);
+			damage_cooldown = 60;
+		}
+	}
+}
+
+// The fly pictures face right too, the body is centred at x = 33 and y = 48 inside the 64 x 64 picture
+void draw_flies(RenderWindow& window, Sprite& sprite1, Sprite& sprite2,
+	bool active[], float x[], float y[], int anim_frame[], int dir[], float camera_x)
+{
+	for (int i = 0; i < max_flies; i++)
+	{
+		if (!active[i]) continue;
+
+		Sprite& fly = anim_frame[i] == 0 ? sprite1 : sprite2;
+		fly.setScale(dir[i] * fly_scale, fly_scale);
+		fly.setPosition(
+			x[i] + fly_width / 2.0f - camera_x - 33.0f * fly_scale * dir[i],
+			y[i] + fly_height / 2.0f - 48.0f * fly_scale);
+		window.draw(fly);
+	}
+}
+
+// Puts every spiked crawler back to its start values, each one is placed on a random platform when its screen is reached
+void reset_crawlers(bool crawlerSpawned[], bool crawlerActive[], int crawlerHealth[], bool crawlerOnGround[],
+	float crawlerX[], float crawlerY[], float crawlerVelocityY[], int crawlerDir[],
+	int crawlerAnimFrame[], int crawlerAnimTick[], bool crawlerDropChecked[])
+{
+	for (int i = 0; i < max_crawlers; i++)
+	{
+		crawlerSpawned[i] = false;
+		crawlerActive[i] = false;
+		crawlerHealth[i] = 10;
+		crawlerOnGround[i] = false;
+		crawlerX[i] = 0;
+		crawlerY[i] = 0;
+		crawlerVelocityY[i] = 0;
+		crawlerDir[i] = 1;
+		crawlerAnimFrame[i] = 0;
+		crawlerAnimTick[i] = 0;
+		crawlerDropChecked[i] = false;
+	}
+}
+
+// Puts every flying insect back to its start values, each one gets a random place and height when its screen is reached
+void reset_flies(bool flySpawned[], bool flyActive[], int flyHealth[], float flyX[], float flyY[],
+	float flyBaseY[], float flyMinX[], float flyMaxX[], int flyDir[], int flyTimer[],
+	int flyAnimFrame[], int flyAnimTick[])
+{
+	for (int i = 0; i < max_flies; i++)
+	{
+		flySpawned[i] = false;
+		flyActive[i] = false;
+		flyHealth[i] = 10;
+		flyX[i] = 0;
+		flyY[i] = 0;
+		flyBaseY[i] = 0;
+		flyMinX[i] = 0;
+		flyMaxX[i] = 0;
+		flyDir[i] = 1;
+		flyTimer[i] = 0;
+		flyAnimFrame[i] = 0;
+		flyAnimTick[i] = 0;
+	}
+}
+
+// Empties every magnum bullet slot, done by fateh
+void reset_bullets(float bulletX[], float bulletY[], float bulletStartX[], int bulletDir[], bool bulletActive[])
+{
+	for (int i = 0; i < max_bullets; i++)
+	{
+		bulletX[i] = 0;
+		bulletY[i] = 0;
+		bulletStartX[i] = 0;
+		bulletDir[i] = 1;
+		bulletActive[i] = false;
+	}
+}
+
+// Empties every grenade slot, done by fateh
+void reset_grenades(float grenadeX[], float grenadeY[], float grenadeVX[], float grenadeVY[],
+	int grenadeState[], int grenadeTimer[])
+{
+	for (int i = 0; i < max_grenades; i++)
+	{
+		grenadeX[i] = 0;
+		grenadeY[i] = 0;
+		grenadeVX[i] = 0;
+		grenadeVY[i] = 0;
+		grenadeState[i] = 0;
+		grenadeTimer[i] = 0;
+	}
+}
+
+// Puts every warrior back to its start values, they appear again when the player reaches their screen, done by fateh
+void reset_warriors(bool warriorSpawned[], bool warriorActive[], int warriorHealth[], bool warriorOnGround[],
+	float warriorX[], float warriorY[], float warriorVelocityY[], int warriorJumpTimer[],
+	int warriorFacing[], int warriorAnimFrame[], float warriorSpawnX[], bool warriorDropChecked[], int cell_size, int hud_height)
+{
+	for (int i = 0; i < max_jump_warriors; i++)
+	{
+		warriorSpawned[i] = false;
+		warriorActive[i] = false;
+		warriorHealth[i] = 10;
+		warriorOnGround[i] = false;
+		warriorX[i] = warriorSpawnX[i];
+		warriorY[i] = (11 * cell_size) + hud_height - warrior_height - (2 * cell_size);
+		warriorVelocityY[i] = 0;
+		warriorJumpTimer[i] = i * 8;
+		warriorFacing[i] = 1;
+		warriorAnimFrame[i] = 0;
+		warriorDropChecked[i] = false;
 	}
 }
 
@@ -1114,13 +1855,35 @@ int main()
 	float jump_power = -16.0f;   // Upar jump karne ki speed
 	const float gravity = 1;
 	// Player health, starts at 10 hp, done by fateh
-	int health = 10;
+	int health = max_health;
 	int game_time_seconds = 250;
 	int game_time_frame_counter = 0;
 
 	// Frames left before the player can be hurt again, stops losing all health in one touch, done by fateh
 	int damage_cooldown = 0;
 	bool bottom_edge_damage_latched = false;
+
+	// Powerup data, done by fateh
+	unsigned int random_state = 2463534242u;
+	int game_frame = 0;                      // counts every frame, used for the half speed of time dilation, done by fateh
+	int stored_health = 0;                   // extra health that is carried into the next life, done by fateh
+	int damage_quarters = 0;                 // damage that is waiting to become a full hp while the shield is on, done by fateh
+	int shield_timer = 0;                    // frames left of the 75% less damage effect, done by fateh
+	int time_dilation_timer = 0;             // frames left of time dilation, done by fateh
+	int damage_boost_timer = 0;              // frames left of the magnum damage boost, done by fateh
+	bool has_double_jump = false;
+	bool double_jump_used = false;           // the mid-air jump is used until the player lands, done by fateh
+	bool w_was_down = false;                 // so one press of W gives only one jump, done by fateh
+	const float double_jump_power = -14.0f;
+	int health_spawn_timer = 0;
+	int powerupType[max_powerups];
+	float powerupX[max_powerups];
+	float powerupY[max_powerups];
+	float powerupVY[max_powerups];
+	int powerupLife[max_powerups];
+	bool powerupActive[max_powerups];
+	clear_powerups(powerupType, powerupX, powerupY, powerupVY, powerupLife, powerupActive);
+	place_level_powerups(cell_size, hud_height, powerupType, powerupX, powerupY, powerupVY, powerupLife, powerupActive);
 
 	// Weapon data; Q cycles weapons and Space uses the selected weapon.
 	int current_weapon = 0;        // 0 = whip, 1 = .44 magnum, 2 = grenades
@@ -1159,14 +1922,7 @@ int main()
 	float bulletStartX[max_bullets];
 	int bulletDir[max_bullets];
 	bool bulletActive[max_bullets];
-	for (int i = 0; i < max_bullets; i++)
-	{
-		bulletX[i] = 0;
-		bulletY[i] = 0;
-		bulletStartX[i] = 0;
-		bulletDir[i] = 1;
-		bulletActive[i] = false;
-	}
+	reset_bullets(bulletX, bulletY, bulletStartX, bulletDir, bulletActive);
 
 	// Grenade arrays, one slot per grenade, done by fateh
 	float grenadeX[max_grenades];
@@ -1175,15 +1931,7 @@ int main()
 	float grenadeVY[max_grenades];
 	int grenadeState[max_grenades];
 	int grenadeTimer[max_grenades];
-	for (int i = 0; i < max_grenades; i++)
-	{
-		grenadeX[i] = 0;
-		grenadeY[i] = 0;
-		grenadeVX[i] = 0;
-		grenadeVY[i] = 0;
-		grenadeState[i] = 0;
-		grenadeTimer[i] = 0;
-	}
+	reset_grenades(grenadeX, grenadeY, grenadeVX, grenadeVY, grenadeState, grenadeTimer);
 	int warriorSpawnFrame[max_jump_warriors] = { 1, 2, 3, 4, 5 };
 	float warriorSpawnX[max_jump_warriors] = { 1344, 2500, 3584, 4672, 5760 };
 	bool warriorSpawned[max_jump_warriors];
@@ -1196,20 +1944,44 @@ int main()
 	int warriorJumpTimer[max_jump_warriors];
 	int warriorFacing[max_jump_warriors];
 	int warriorAnimFrame[max_jump_warriors];
+	bool warriorDropChecked[max_jump_warriors];
 
-	for (int i = 0; i < max_jump_warriors; i++)
-	{
-		warriorSpawned[i] = false;
-		warriorActive[i] = false;
-		warriorHealth[i] = 10;
-		warriorOnGround[i] = false;
-		warriorX[i] = warriorSpawnX[i];
-		warriorY[i] = (11 * cell_size) + hud_height - 96 - (2 * cell_size);
-		warriorVelocityY[i] = 0;
-		warriorJumpTimer[i] = i * 8;
-		warriorFacing[i] = 1;
-		warriorAnimFrame[i] = 0;
-	}
+	reset_warriors(warriorSpawned, warriorActive, warriorHealth, warriorOnGround,
+		warriorX, warriorY, warriorVelocityY, warriorJumpTimer,
+		warriorFacing, warriorAnimFrame, warriorSpawnX, warriorDropChecked, cell_size, hud_height);
+
+	// Spiked crawler data (4 in the level), each one appears when the player reaches its screen
+	int crawlerSpawnFrame[max_crawlers] = { 1, 2, 4, 5 };
+	bool crawlerSpawned[max_crawlers];
+	bool crawlerActive[max_crawlers];
+	int crawlerHealth[max_crawlers];
+	bool crawlerOnGround[max_crawlers];
+	float crawlerX[max_crawlers];
+	float crawlerY[max_crawlers];
+	float crawlerVelocityY[max_crawlers];
+	int crawlerDir[max_crawlers];
+	int crawlerAnimFrame[max_crawlers];
+	int crawlerAnimTick[max_crawlers];
+	bool crawlerDropChecked[max_crawlers];
+	reset_crawlers(crawlerSpawned, crawlerActive, crawlerHealth, crawlerOnGround, crawlerX, crawlerY,
+		crawlerVelocityY, crawlerDir, crawlerAnimFrame, crawlerAnimTick, crawlerDropChecked);
+
+	// Flying insect data (6 in the level), they appear one after the other as the player goes through the screens
+	int flySpawnFrame[max_flies] = { 1, 2, 2, 3, 4, 5 };
+	bool flySpawned[max_flies];
+	bool flyActive[max_flies];
+	int flyHealth[max_flies];
+	float flyX[max_flies];
+	float flyY[max_flies];
+	float flyBaseY[max_flies];
+	float flyMinX[max_flies];
+	float flyMaxX[max_flies];
+	int flyDir[max_flies];
+	int flyTimer[max_flies];
+	int flyAnimFrame[max_flies];
+	int flyAnimTick[max_flies];
+	reset_flies(flySpawned, flyActive, flyHealth, flyX, flyY, flyBaseY, flyMinX, flyMaxX,
+		flyDir, flyTimer, flyAnimFrame, flyAnimTick);
 
 // movin direction
 	int move_dir = 0;
@@ -1258,6 +2030,58 @@ int main()
 	}
 	warriorSprite1.setTexture(warriorTexture1);
 	warriorSprite2.setTexture(warriorTexture2);
+
+	// Spiked crawler pictures (2 frames) and flying insect pictures (2 frames), every one is 64 x 64
+	Texture crawlerTexture1;
+	Texture crawlerTexture2;
+	Sprite crawlerSprite1;
+	Sprite crawlerSprite2;
+	if (!crawlerTexture1.loadFromFile("Data/crawler_1.png") ||
+		!crawlerTexture2.loadFromFile("Data/crawler_2.png"))
+	{
+		cerr << "Failed to load spiked crawler images." << endl;
+		return 1;
+	}
+	crawlerSprite1.setTexture(crawlerTexture1);
+	crawlerSprite2.setTexture(crawlerTexture2);
+
+	Texture flyTexture1;
+	Texture flyTexture2;
+	Sprite flySprite1;
+	Sprite flySprite2;
+	if (!flyTexture1.loadFromFile("Data/fly_1.png") ||
+		!flyTexture2.loadFromFile("Data/fly_2.png"))
+	{
+		cerr << "Failed to load flying insect images." << endl;
+		return 1;
+	}
+	flySprite1.setTexture(flyTexture1);
+	flySprite2.setTexture(flyTexture2);
+
+	// Powerup pictures, every one is 64 x 64, done by fateh
+	// 0 = ammo drop, 1 = health regeneration, 2 = time dilation, 3 = double jump
+	Texture powerupTex[4];
+	Sprite powerupSprite[4];
+	const char* powerupFiles[4] = { "Data/powerup_ammo_drop.png", "Data/powerup_health_regen.png",
+		"Data/powerup_time_dilation.png", "Data/powerup_double_jump.png" };
+	for (int i = 0; i < 4; i++)
+	{
+		if (!powerupTex[i].loadFromFile(powerupFiles[i]))
+		{
+			cerr << "Failed to load " << powerupFiles[i] << "." << endl;
+			return 1;
+		}
+		powerupSprite[i].setTexture(powerupTex[i]);
+	}
+
+	// Text next to the effect icons, done by fateh
+	Text effectText[4];
+	for (int i = 0; i < 4; i++)
+	{
+		effectText[i].setFont(hudFont);
+		effectText[i].setCharacterSize(22);
+		effectText[i].setFillColor(Color::White);
+	}
 
 	// creating level array
 	lvl = new char* [height];
@@ -1369,9 +2193,24 @@ int main()
 			frame_index = 5;
 			frame_tick = 0;
 		}
+		else if (want_jump && !w_was_down && !onGround && has_double_jump && !double_jump_used)
+		{
+			// Double jump: a new press of W in the air, the jump starts from zero speed and is not added to the fall, done by fateh
+			velocityY = double_jump_power;
+			double_jump_used = true;
+			crouch_held = 0;
+			anim_state = 1;
+			frame_index = 5;
+			frame_tick = 0;
+		}
+		w_was_down = want_jump;
 
 		window.clear();
 		player_gravity(lvl, velocityY, onGround, gravity, terminal_Velocity, player_x, player_y, cell_size, hud_height, PlayerHeight, PlayerWidth, height, width);
+		if (onGround)
+		{
+			double_jump_used = false;
+		}
 		if (!onGround)
 		{
 			crouch_held = 0;
@@ -1400,7 +2239,7 @@ int main()
 		}
 		else if (!bottom_edge_damage_latched)
 		{
-			health--;
+			hurt_player(health, damage_quarters, shield_timer, 1);
 			bottom_edge_damage_latched = true;
 		}
 
@@ -1416,7 +2255,16 @@ int main()
 		if (health <= 0 || game_time_seconds <= 0)
 		{
 			level_restarted = true;
-			health = 10;
+			// The new life gets full health plus the extra health that was carried over, done by fateh
+			health = max_health + stored_health;
+			stored_health = 0;
+			damage_quarters = 0;
+			shield_timer = 0;
+			time_dilation_timer = 0;
+			damage_boost_timer = 0;
+			has_double_jump = false;
+			double_jump_used = false;
+			health_spawn_timer = 0;
 			player_x = level_one_spawn_x;
 			player_y = level_one_spawn_y;
 			current_frame = 0;
@@ -1452,38 +2300,19 @@ int main()
 			throw_aerial = 0;
 			whip_dir = 1;
 			whip_crouching = 0;
-			for (int i = 0; i < max_jump_warriors; i++)
-			{
-				warriorSpawned[i] = false;
-				warriorActive[i] = false;
-				warriorHealth[i] = 10;
-				warriorOnGround[i] = false;
-				warriorX[i] = warriorSpawnX[i];
-				warriorY[i] = (11 * cell_size) + hud_height - 96 - (2 * cell_size);
-				warriorVelocityY[i] = 0;
-				warriorJumpTimer[i] = i * 8;
-				warriorFacing[i] = 1;
-				warriorAnimFrame[i] = 0;
-			}
+			reset_warriors(warriorSpawned, warriorActive, warriorHealth, warriorOnGround,
+				warriorX, warriorY, warriorVelocityY, warriorJumpTimer,
+				warriorFacing, warriorAnimFrame, warriorSpawnX, warriorDropChecked, cell_size, hud_height);
+			reset_crawlers(crawlerSpawned, crawlerActive, crawlerHealth, crawlerOnGround, crawlerX, crawlerY,
+				crawlerVelocityY, crawlerDir, crawlerAnimFrame, crawlerAnimTick, crawlerDropChecked);
+			reset_flies(flySpawned, flyActive, flyHealth, flyX, flyY, flyBaseY, flyMinX, flyMaxX,
+				flyDir, flyTimer, flyAnimFrame, flyAnimTick);
 			q_was_down = Keyboard::isKeyPressed(Keyboard::Q);
 
-			for (int i = 0; i < max_bullets; i++)
-			{
-				bulletX[i] = 0;
-				bulletY[i] = 0;
-				bulletStartX[i] = 0;
-				bulletDir[i] = 1;
-				bulletActive[i] = false;
-			}
-			for (int i = 0; i < max_grenades; i++)
-			{
-				grenadeX[i] = 0;
-				grenadeY[i] = 0;
-				grenadeVX[i] = 0;
-				grenadeVY[i] = 0;
-				grenadeState[i] = 0;
-				grenadeTimer[i] = 0;
-			}
+			reset_bullets(bulletX, bulletY, bulletStartX, bulletDir, bulletActive);
+			reset_grenades(grenadeX, grenadeY, grenadeVX, grenadeVY, grenadeState, grenadeTimer);
+			clear_powerups(powerupType, powerupX, powerupY, powerupVY, powerupLife, powerupActive);
+			place_level_powerups(cell_size, hud_height, powerupType, powerupX, powerupY, powerupVY, powerupLife, powerupActive);
 		}
 		if (respawned)
 		{
@@ -1500,12 +2329,90 @@ int main()
 		}
 		update_crumbling_blocks(lvl, crumbling_block_timers, onGround, player_x, player_y,
 			PlayerWidth, PlayerHeight, cell_size, hud_height, height, width);
-		update_jump_warriors(lvl, crumbling_block_timers, warriorSpawnFrame,
-			warriorSpawned, warriorActive, warriorHealth, warriorOnGround, warriorX, warriorY, warriorVelocityY,
-			warriorJumpTimer, warriorFacing, warriorAnimFrame,
-			damage_cooldown, health, player_x, player_y,
-			PlayerWidth, PlayerHeight, current_frame,
+		// Time dilation: the enemies, bullets and grenades are only updated every second frame, so they move at 50% speed, done by fateh
+		game_frame++;
+		random_state++;
+		bool world_updates_now = true;
+		if (time_dilation_timer > 0 && game_frame % 2 == 1)
+		{
+			world_updates_now = false;
+		}
+
+		if (world_updates_now)
+		{
+			update_jump_warriors(lvl, crumbling_block_timers, warriorSpawnFrame,
+				warriorSpawned, warriorActive, warriorHealth, warriorOnGround, warriorX, warriorY, warriorVelocityY,
+				warriorJumpTimer, warriorFacing, warriorAnimFrame,
+				damage_cooldown, health, damage_quarters, shield_timer, player_x, player_y,
+				PlayerWidth, PlayerHeight, current_frame,
+				cell_size, hud_height, height, width);
+
+			update_crawlers(lvl, crawlerSpawnFrame, crawlerSpawned, crawlerActive, crawlerHealth,
+				crawlerOnGround, crawlerX, crawlerY, crawlerVelocityY, crawlerDir, crawlerAnimFrame, crawlerAnimTick,
+				damage_cooldown, health, damage_quarters, shield_timer, player_x, player_y,
+				PlayerWidth, PlayerHeight, current_frame, random_state, frame_width, level_pixel_width,
+				cell_size, hud_height, height, width);
+
+			update_flies(flySpawnFrame, flySpawned, flyActive, flyHealth, flyX, flyY, flyBaseY, flyMinX, flyMaxX,
+				flyDir, flyTimer, flyAnimFrame, flyAnimTick,
+				damage_cooldown, health, damage_quarters, shield_timer, player_x, player_y,
+				PlayerWidth, PlayerHeight, current_frame, random_state, frame_width, level_pixel_width);
+		}
+
+		// Killed spiked crawlers may drop the ammo / damage boost pickup, a health pickup appears every 25 seconds
+		check_crawler_drops(crawlerSpawned, crawlerActive, crawlerHealth, crawlerDropChecked, crawlerX, crawlerY,
+			random_state, powerupType, powerupX, powerupY, powerupVY, powerupLife, powerupActive);
+
+		health_spawn_timer++;
+		if (health_spawn_timer >= health_pickup_interval)
+		{
+			if (spawn_random_health_pickup(lvl, random_state, current_frame, frame_width, cell_size, hud_height,
+				height, width, powerupType, powerupX, powerupY, powerupVY, powerupLife, powerupActive))
+			{
+				health_spawn_timer = 0;
+			}
+		}
+
+		update_powerups(lvl, powerupX, powerupY, powerupVY, powerupLife, powerupActive,
 			cell_size, hud_height, height, width);
+
+		// Picking up powerups, every type has its own effect, done by fateh
+		int picked = collect_powerup(player_x, player_y, PlayerWidth, PlayerHeight,
+			powerupType, powerupX, powerupY, powerupActive);
+		while (picked != -1)
+		{
+			switch (picked)
+			{
+			case powerup_ammo:
+				// Extra ammo or a temporary damage boost for the magnum, done by fateh
+				if (random_number(random_state, 2) == 0)
+				{
+					magnum_ammo = magnum_ammo + ammo_pickup_amount;
+				}
+				else
+				{
+					damage_boost_timer = damage_boost_frames;
+				}
+				break;
+
+			case powerup_health:
+				// Heal, 75% less damage for 4 seconds, extra health is carried over, done by fateh
+				give_health(health, stored_health, health_pickup_amount);
+				shield_timer = shield_frames;
+				break;
+
+			case powerup_time:
+				time_dilation_timer = time_dilation_frames;
+				break;
+
+			case powerup_jump:
+				has_double_jump = true;
+				break;
+			}
+
+			picked = collect_powerup(player_x, player_y, PlayerWidth, PlayerHeight,
+				powerupType, powerupX, powerupY, powerupActive);
+		}
 		show_jump(onGround, frame_index);
 		display_level(window, lvl, bgTex, bgSprite, blockTexture, blockSprite, steelTexture, steelSprite,
 			crumblingSprite, height, width, cell_size, hud_height, camera_x);
@@ -1514,6 +2421,20 @@ int main()
 		if (damage_cooldown > 0)
 		{
 			damage_cooldown--;
+		}
+
+		// Count down the powerup effects, done by fateh
+		if (shield_timer > 0)
+		{
+			shield_timer--;
+		}
+		if (time_dilation_timer > 0)
+		{
+			time_dilation_timer--;
+		}
+		if (damage_boost_timer > 0)
+		{
+			damage_boost_timer--;
 		}
 
 		// Q cycles to the next weapon that still has ammunition.
@@ -1609,6 +2530,12 @@ int main()
 					throw_dir = facing;
 					throw_crouching = crouch_held;
 					throw_aerial = onGround ? 0 : 1;
+
+					// When the grenades are finished go to the whip, done by fateh
+					if (grenades_left == 0)
+					{
+						current_weapon = 0;
+					}
 				}
 			}
 		}
@@ -1616,14 +2543,19 @@ int main()
 		if (whip_timer > 0 && !whip_hit_this_swing)
 		{
 			const float whip_range = cell_size / 2.0f;
-			float whip_left = player_x - whip_range;
-			float whip_width = PlayerWidth + whip_range * 2.0f;
+			// Only the side the player was facing when the swing started can be hit, done by fateh
+			float whip_left = player_x;
+			if (whip_dir == -1)
+			{
+				whip_left = player_x - whip_range;
+			}
+			float whip_width = PlayerWidth + whip_range;
 			for (int enemy = 0; enemy < max_jump_warriors; enemy++)
 			{
-				float warrior_left = warriorX[enemy] - 21.0f;
+				float warrior_left = warriorX[enemy];
 				if (warriorActive[enemy] &&
 					rectangles_overlap(whip_left, player_y, whip_width, PlayerHeight,
-						warrior_left, warriorY[enemy], 96.0f, 96.0f))
+						warrior_left, warriorY[enemy], warrior_width, warrior_height))
 				{
 					warriorHealth[enemy] -= whip_damage;
 					if (warriorHealth[enemy] <= 0)
@@ -1635,15 +2567,41 @@ int main()
 					break;
 				}
 			}
+
+			// The whip can also hit one spiked crawler or one flying insect, in the air as well
+			if (!whip_hit_this_swing &&
+				damage_first_enemy_in_group(max_crawlers, crawlerActive, crawlerHealth, crawlerX, crawlerY,
+					crawler_width, crawler_height, whip_left, player_y, whip_width, PlayerHeight, whip_damage))
+			{
+				whip_hit_this_swing = true;
+			}
+			if (!whip_hit_this_swing &&
+				damage_first_enemy_in_group(max_flies, flyActive, flyHealth, flyX, flyY,
+					fly_width, fly_height, whip_left, player_y, whip_width, PlayerHeight, whip_damage))
+			{
+				whip_hit_this_swing = true;
+			}
 		}
 
 		// Move the bullets and the grenades, done by fateh
-		update_bullets(lvl, bulletX, bulletY, bulletStartX, bulletDir, bulletActive,
-			bullet_speed, bulletTex, warriorActive, warriorHealth, warriorX, warriorY,
-			magnum_damage, cell_size, hud_height, height, width, camera_x);
-		update_grenades(lvl, grenadeX, grenadeY, grenadeVX, grenadeVY, grenadeState, grenadeTimer,
-			warriorActive, warriorHealth, warriorX, warriorY, explosionTex,
-			grenade_damage, cell_size, hud_height, height, width);
+		// The damage boost doubles the magnum damage, done by fateh
+		int current_magnum_damage = magnum_damage;
+		if (damage_boost_timer > 0)
+		{
+			current_magnum_damage = magnum_damage * 2;
+		}
+
+		if (world_updates_now)
+		{
+			update_bullets(lvl, bulletX, bulletY, bulletStartX, bulletDir, bulletActive,
+				bullet_speed, bulletTex, warriorActive, warriorHealth, warriorX, warriorY,
+				crawlerActive, crawlerHealth, crawlerX, crawlerY, flyActive, flyHealth, flyX, flyY,
+				current_magnum_damage, cell_size, hud_height, height, width, camera_x);
+			update_grenades(lvl, grenadeX, grenadeY, grenadeVX, grenadeVY, grenadeState, grenadeTimer,
+				warriorActive, warriorHealth, warriorX, warriorY,
+				crawlerActive, crawlerHealth, crawlerX, crawlerY, flyActive, flyHealth, flyX, flyY,
+				explosionTex, grenade_damage, cell_size, hud_height, height, width);
+		}
 
 		// Normally the walking, standing or jumping picture is drawn, done by fateh
 		int draw_index = frame_index;
@@ -1712,19 +2670,27 @@ int main()
 			}
 		}
 
+		// Powerups are drawn behind the player, done by fateh
+		draw_powerups(window, powerupSprite, powerupType, powerupX, powerupY, powerupLife, powerupActive, camera_x);
+
 		PlayerSprite.setTexture(spriteFrames[draw_index]);
-		int frame_width = spriteFrames[draw_index].getSize().x;
+		int sprite_width = spriteFrames[draw_index].getSize().x;
 		int sprite_origin_y = get_sprite_feet_y(draw_index);
 		PlayerSprite.setScale(draw_dir * base_scale_x, base_scale_y);
 		PlayerSprite.setPosition(
 			player_x + PlayerWidth / 2.0f - camera_x -
-				(frame_width / 2.0f) * draw_dir * base_scale_x,
+				(sprite_width / 2.0f) * draw_dir * base_scale_x,
 			player_y + PlayerHeight - sprite_origin_y * base_scale_y);
 		window.draw(PlayerSprite);
 
 		draw_jump_warriors(window, warriorSprite1, warriorSprite2,
 			warriorActive, warriorX, warriorY, warriorAnimFrame,
 			warriorFacing, camera_x);
+
+		draw_crawlers(window, crawlerSprite1, crawlerSprite2,
+			crawlerActive, crawlerX, crawlerY, crawlerAnimFrame, crawlerDir, camera_x);
+		draw_flies(window, flySprite1, flySprite2,
+			flyActive, flyX, flyY, flyAnimFrame, flyDir, camera_x);
 
 		// Draw the bullets and grenades after the player, done by fateh
 		draw_bullets(window, bulletSprite, bulletTex, bulletX, bulletY, bulletDir, bulletActive, camera_x);
@@ -1765,6 +2731,9 @@ int main()
 			window.draw(iconSprite[i]);
 			window.draw(weaponText[i]);
 		}
+
+		draw_effect_hud(window, powerupSprite, effectText, time_dilation_timer, shield_timer,
+			damage_boost_timer, has_double_jump, hud_height);
 
 		window.display();
 	}
