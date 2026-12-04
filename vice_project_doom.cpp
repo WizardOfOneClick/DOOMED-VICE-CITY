@@ -17,6 +17,10 @@ const int max_bullets = 10;
 // The player only has 3 grenades so 3 slots are enough, done by fateh
 const int max_grenades = 3;
 const int temporary_block_lifetime = 30;
+const int max_jump_warriors = 5;
+
+bool rectangles_overlap(float x1, float y1, float w1, float h1,
+	float x2, float y2, float w2, float h2);
 
 void int_to_chars(int value, char* output)
 {
@@ -213,6 +217,40 @@ void show_jump(bool onGround, int& frame_index)
 	}
 }
 
+int get_sprite_feet_y(int draw_index)
+{
+	switch (draw_index)
+	{
+	case 35:
+		return 21;
+	case 36:
+	case 45:
+	case 56:
+	case 57:
+	case 58:
+	case 59:
+	case 46:
+	case 47:
+	case 48:
+	case 49:
+		return 27;
+	case 9:
+		return 27;
+	case 10:
+	case 11:
+	case 12:
+	case 37:
+		return 28;
+	case 38:
+		return 31;
+	case 39:
+	case 44:
+	case 55:
+	default:
+		return 32;
+	}
+}
+
 // Checks for solid tiles ('#' = block, 'S' = steel block) using grid coordinates (x, y relative to level area).
 bool is_block(float x, float y, int cell_size, int height, int width, char** lvl)
 {
@@ -329,19 +367,31 @@ void display_level(RenderWindow& window, char** lvl, Texture& bgTex, Sprite& bgS
 // Adds a broken-up lower route; the gaps let the player fall through.
 void place_hardcoded_map(char** lvl)
 {
-	for (int col = 0; col <= 4; col++) lvl[11][col] = 'S';
-	for (int col = 7; col <= 11; col++) lvl[11][col] = 'S';
-	for (int col = 14; col <= 18; col++) lvl[11][col] = 'S';
-	for (int col = 21; col <= 26; col++) lvl[11][col] = 'S';
-	for (int col = 29; col <= 34; col++) lvl[11][col] = 'S';
-	for (int col = 37; col <= 43; col++) lvl[11][col] = 'S';
-	for (int col = 46; col <= 53; col++) lvl[11][col] = 'S';
-	for (int col = 56; col <= 64; col++) lvl[11][col] = 'S';
-	for (int col = 67; col <= 74; col++) lvl[11][col] = 'S';
-	for (int col = 77; col <= 82; col++) lvl[11][col] = 'S';
-	for (int col = 85; col <= 92; col++) lvl[11][col] = 'S';
-	for (int col = 93; col <= 100; col++) lvl[11][col] = 'S';
-	for (int col = 103; col < 107; col++) lvl[11][col] = 'S';
+	for (int col = 0; col < 107; col++) lvl[11][col] = 'S';
+
+	// Single-block gaps and cracked sections on the lowest route.
+	lvl[11][5] = ' ';
+	lvl[11][12] = ' ';
+	lvl[11][19] = ' ';
+	lvl[11][27] = ' ';
+	lvl[11][35] = ' ';
+	lvl[11][44] = ' ';
+	lvl[11][54] = ' ';
+	lvl[11][65] = ' ';
+	lvl[11][75] = ' ';
+	lvl[11][83] = ' ';
+	lvl[11][101] = ' ';
+
+	lvl[11][8] = 'T';
+	lvl[11][22] = 'T';
+	lvl[11][32] = 'T';
+	lvl[11][41] = 'T';
+	lvl[11][49] = 'T';
+	lvl[11][59] = 'T';
+	lvl[11][70] = 'T';
+	lvl[11][79] = 'T';
+	lvl[11][89] = 'T';
+	lvl[11][97] = 'T';
 
 	// A short stepped route on the left side.
 	lvl[11][10] = 'S';
@@ -471,7 +521,7 @@ bool respawn_actor_on_previous_block(char** lvl, float& actor_x, float& actor_y,
 }
 
 // Puts a new magnum bullet in the first free slot of the bullet arrays, done by fateh
-void spawn_bullet(float bulletX[], float bulletY[], int bulletDir[], bool bulletActive[], float x, float y, int dir)
+void spawn_bullet(float bulletX[], float bulletY[], float bulletStartX[], int bulletDir[], bool bulletActive[], float x, float y, int dir)
 {
 	for (int i = 0; i < max_bullets; i++)
 	{
@@ -479,6 +529,7 @@ void spawn_bullet(float bulletX[], float bulletY[], int bulletDir[], bool bullet
 		{
 			bulletX[i] = x;
 			bulletY[i] = y;
+			bulletStartX[i] = x;
 			bulletDir[i] = dir;
 			bulletActive[i] = true;
 			return;
@@ -488,17 +539,40 @@ void spawn_bullet(float bulletX[], float bulletY[], int bulletDir[], bool bullet
 }
 
 // Moves every bullet and removes the ones that hit a block or leave the screen, done by fateh
-void update_bullets(char** lvl, float bulletX[], float bulletY[], int bulletDir[], bool bulletActive[],
-	float bullet_speed, Texture& bulletTex, int cell_size, int hud_height, int height, int width, float camera_x)
+void update_bullets(char** lvl, float bulletX[], float bulletY[], float bulletStartX[], int bulletDir[], bool bulletActive[],
+	float bullet_speed, Texture& bulletTex, bool warriorActive[], int warriorHealth[],
+	float warriorX[], float warriorY[], int warrior_damage,
+	int cell_size, int hud_height, int height, int width, float camera_x)
 {
 	float bullet_w = (float)bulletTex.getSize().x;
 	float bullet_h = (float)bulletTex.getSize().y;
+	const float max_bullet_range = 5.0f * cell_size;
 
 	for (int i = 0; i < max_bullets; i++)
 	{
 		if (bulletActive[i] == true)
 		{
 			bulletX[i] = bulletX[i] + bulletDir[i] * bullet_speed;
+
+			for (int enemy = 0; enemy < max_jump_warriors; enemy++)
+			{
+				float warrior_left = warriorX[enemy] - 21.0f;
+				if (warriorActive[enemy] &&
+					rectangles_overlap(bulletX[i], bulletY[i], bullet_w, bullet_h,
+						warrior_left, warriorY[enemy], 96.0f, 96.0f))
+				{
+					warriorHealth[enemy] -= warrior_damage;
+					if (warriorHealth[enemy] <= 0)
+					{
+						warriorHealth[enemy] = 0;
+						warriorActive[enemy] = false;
+					}
+					bulletActive[i] = false;
+					break;
+				}
+			}
+
+			if (!bulletActive[i]) continue;
 
 			// The front of the bullet is the right side when going right and the left side when going left, done by fateh
 			float front_x = bulletX[i];
@@ -509,6 +583,14 @@ void update_bullets(char** lvl, float bulletX[], float bulletY[], int bulletDir[
 
 			// is_block wants a y without the hud, so the hud height is taken away, done by fateh
 			if (is_block(front_x, bulletY[i] + bullet_h / 2 - hud_height, cell_size, height, width, lvl))
+			{
+				bulletActive[i] = false;
+			}
+
+			// Magnum bullets travel no farther than five steel-block widths.
+			float bullet_distance = bulletX[i] - bulletStartX[i];
+			if (bullet_distance < 0) bullet_distance = -bullet_distance;
+			if (bullet_distance >= max_bullet_range)
 			{
 				bulletActive[i] = false;
 			}
@@ -568,7 +650,9 @@ bool spawn_grenade(float grenadeX[], float grenadeY[], float grenadeVX[], float 
 
 // Moves the grenades with gravity and explodes them on a block or when the fuse ends, done by fateh
 void update_grenades(char** lvl, float grenadeX[], float grenadeY[], float grenadeVX[], float grenadeVY[],
-	int grenadeState[], int grenadeTimer[], int cell_size, int hud_height, int height, int width)
+	int grenadeState[], int grenadeTimer[], bool warriorActive[], int warriorHealth[],
+	float warriorX[], float warriorY[], Texture& explosionTex, int grenade_damage,
+	int cell_size, int hud_height, int height, int width)
 {
 	for (int i = 0; i < max_grenades; i++)
 	{
@@ -586,6 +670,32 @@ void update_grenades(char** lvl, float grenadeX[], float grenadeY[], float grena
 			{
 				grenadeState[i] = 2;
 				grenadeTimer[i] = 20;   // the explosion picture stays for 20 frames, done by fateh
+				float explosion_width = static_cast<float>(explosionTex.getSize().x);
+				float explosion_height = static_cast<float>(explosionTex.getSize().y);
+				float explosion_left = grenadeX[i] + 8 - explosion_width / 2.0f;
+				float explosion_top = grenadeY[i] + 8 - explosion_height / 2.0f;
+				int remaining_damage = grenade_damage;
+
+				for (int enemy = 0; enemy < max_jump_warriors && remaining_damage > 0; enemy++)
+				{
+					float warrior_left = warriorX[enemy] - 21.0f;
+					if (warriorActive[enemy] &&
+						rectangles_overlap(explosion_left, explosion_top,
+							explosion_width, explosion_height,
+							warrior_left, warriorY[enemy], 96.0f, 96.0f))
+					{
+						int damage = warriorHealth[enemy] < remaining_damage
+							? warriorHealth[enemy]
+							: remaining_damage;
+						warriorHealth[enemy] -= damage;
+						remaining_damage -= damage;
+						if (warriorHealth[enemy] <= 0)
+						{
+							warriorHealth[enemy] = 0;
+							warriorActive[enemy] = false;
+						}
+					}
+				}
 			}
 		}
 		else if (grenadeState[i] == 2)
@@ -689,6 +799,131 @@ void player_gravity(char** lvl, float& velocityY, bool& onGround,
 	}
 }
 
+bool rectangles_overlap(float x1, float y1, float w1, float h1,
+	float x2, float y2, float w2, float h2)
+{
+	return x1 < x2 + w2 &&
+		x1 + w1 > x2 &&
+		y1 < y2 + h2 &&
+		y1 + h1 > y2;
+}
+
+void update_jump_warriors(char** lvl, int timers[], int spawn_frame[],
+	bool spawned[], bool active[], int enemy_health[], bool on_ground[], float x[], float y[], float velocity_y[],
+	int jump_timer[], int facing[], int anim_frame[], int& damage_cooldown,
+	int& health, float player_x, float player_y,
+	const int player_width, const int player_height,
+	int current_frame, const int cell_size, const int hud_height,
+	const int height, const int width)
+{
+	for (int i = 0; i < max_jump_warriors; i++)
+	{
+		if (!spawned[i] && spawn_frame[i] == current_frame)
+		{
+			spawned[i] = true;
+			active[i] = true;
+			enemy_health[i] = 10;
+			jump_timer[i] = i * 8;
+		}
+
+		if (!active[i]) continue;
+
+		if (jump_timer[i] > 0)
+		{
+			jump_timer[i]--;
+		}
+
+		facing[i] = x[i] < player_x ? 1 : -1;
+
+		if (on_ground[i] && jump_timer[i] == 0)
+		{
+			velocity_y[i] = -16;
+			on_ground[i] = false;
+			jump_timer[i] = 45;
+			anim_frame[i] = 1;
+		}
+
+		if (!on_ground[i])
+		{
+			x[i] += facing[i] * 2.0f;
+		}
+
+		y[i] += velocity_y[i];
+		bool vertical_collision = false;
+		on_ground[i] = false;
+
+		if (velocity_y[i] >= 0)
+		{
+			float foot_y = y[i] + 96.0f + 1 - hud_height;
+			bool hit_floor =
+				is_block(x[i] + 5, foot_y, cell_size, height, width, lvl) ||
+				is_block(x[i] + 27, foot_y, cell_size, height, width, lvl) ||
+				is_block(x[i] + 49, foot_y, cell_size, height, width, lvl);
+
+			if (hit_floor)
+			{
+				int row = static_cast<int>(foot_y) / cell_size;
+				if (row >= 0 && row < height)
+				{
+					y[i] = static_cast<float>(row * cell_size + hud_height - 96);
+					velocity_y[i] = 0;
+					on_ground[i] = true;
+					anim_frame[i] = 0;
+					vertical_collision = true;
+
+					float foot_x[3] = { x[i] + 5, x[i] + 27, x[i] + 49 };
+					for (int p = 0; p < 3; p++)
+					{
+						int col = static_cast<int>(foot_x[p]) / cell_size;
+						if (row >= 0 && row < height &&
+							col >= 0 && col < width &&
+							lvl[row][col] == 'T')
+						{
+							lvl[row][col] = 'C';
+							timers[row * width + col] = temporary_block_lifetime;
+						}
+					}
+				}
+			}
+		}
+
+		if (!vertical_collision)
+		{
+			velocity_y[i] += 1;
+			if (velocity_y[i] > 20) velocity_y[i] = 20;
+		}
+
+		if (y[i] + 96 >= screen_y)
+		{
+			active[i] = false;
+		}
+
+		if (rectangles_overlap(player_x, player_y, player_width, player_height,
+			x[i], y[i], 54.0f, 96.0f) &&
+			damage_cooldown == 0)
+		{
+			health--;
+			damage_cooldown = 60;
+		}
+	}
+}
+
+void draw_jump_warriors(RenderWindow& window, Sprite& sprite1, Sprite& sprite2,
+	bool active[], float x[], float y[], int anim_frame[], int facing[], float camera_x)
+{
+	for (int i = 0; i < max_jump_warriors; i++)
+	{
+		if (!active[i]) continue;
+
+		Sprite& warrior = anim_frame[i] == 0 ? sprite1 : sprite2;
+		warrior.setScale(facing[i] * 1.5f, 1.5f);
+		warrior.setPosition(
+			x[i] + 27 - camera_x - 32.0f * 1.5f * facing[i],
+			y[i] + 96 - 64.0f * 1.5f);
+		window.draw(warrior);
+	}
+}
+
 int main()
 {
 	RenderWindow window(VideoMode(screen_x, screen_y), "VICE: Project Doom", Style::Resize);
@@ -749,7 +984,7 @@ int main()
 	// Hud slot 0 is the .44 magnum, slot 1 is the whip and slot 2 is the grenades
 	Texture iconTex[3];
 	Sprite iconSprite[3];
-	const char* iconFiles[3] = { "Data/icon_magnum.png", "Data/icon_whip.png", "Data/icon_grenade.png" };
+	const char* iconFiles[3] = { "Data/icon_whip.png", "Data/icon_magnum.png", "Data/icon_grenade.png" };
 
 	for (int i = 0; i < 3; i++)
 	{
@@ -841,7 +1076,6 @@ int main()
 	{
 		steelTexture = blockTexture;
 		steelSprite.setTexture(steelTexture);
-		steelSprite.setColor(Color(150, 175, 205));
 	}
 	else
 	{
@@ -889,9 +1123,12 @@ int main()
 	bool bottom_edge_damage_latched = false;
 
 	// Weapon data; Q cycles weapons and Space uses the selected weapon.
-	int current_weapon = 0;        // 0 = .44 magnum, 1 = whip, 2 = grenades
+	int current_weapon = 0;        // 0 = whip, 1 = .44 magnum, 2 = grenades
 	int magnum_ammo = 15;          // the magnum only has 15 bullets, done by fateh
 	int grenades_left = 3;         // only 3 grenades
+	const int magnum_damage = 10;
+	const int whip_damage = 10;
+	const int grenade_damage = 40;
 	float bullet_speed = 14;       // pixels the magnum bullet moves every frame, done by fateh
 	int shoot_cooldown = 0;        // frames to wait before the next shot or whip swing, done by fateh
 	int whip_timer = 0;            // frames left of the whip swing, 0 means the whip is not out, done by fateh
@@ -911,6 +1148,7 @@ int main()
 	const int whip_total_frames = 20;    // 5 pictures x 4 frames = 20 frames for one swing, done by fateh
 	int whip_dir = 1;                    // direction the player was facing when the swing started, done by fateh
 	int whip_crouching = 0;              // 1 if the swing started while crouching, done by fateh
+	bool whip_hit_this_swing = false;
 
 	// Q only switches weapons once per press.
 	bool q_was_down = false;
@@ -918,12 +1156,14 @@ int main()
 	// Magnum bullet arrays, one slot per bullet, done by fateh
 	float bulletX[max_bullets];
 	float bulletY[max_bullets];
+	float bulletStartX[max_bullets];
 	int bulletDir[max_bullets];
 	bool bulletActive[max_bullets];
 	for (int i = 0; i < max_bullets; i++)
 	{
 		bulletX[i] = 0;
 		bulletY[i] = 0;
+		bulletStartX[i] = 0;
 		bulletDir[i] = 1;
 		bulletActive[i] = false;
 	}
@@ -943,6 +1183,32 @@ int main()
 		grenadeVY[i] = 0;
 		grenadeState[i] = 0;
 		grenadeTimer[i] = 0;
+	}
+	int warriorSpawnFrame[max_jump_warriors] = { 1, 2, 3, 4, 5 };
+	float warriorSpawnX[max_jump_warriors] = { 1344, 2500, 3584, 4672, 5760 };
+	bool warriorSpawned[max_jump_warriors];
+	bool warriorActive[max_jump_warriors];
+	int warriorHealth[max_jump_warriors];
+	bool warriorOnGround[max_jump_warriors];
+	float warriorX[max_jump_warriors];
+	float warriorY[max_jump_warriors];
+	float warriorVelocityY[max_jump_warriors];
+	int warriorJumpTimer[max_jump_warriors];
+	int warriorFacing[max_jump_warriors];
+	int warriorAnimFrame[max_jump_warriors];
+
+	for (int i = 0; i < max_jump_warriors; i++)
+	{
+		warriorSpawned[i] = false;
+		warriorActive[i] = false;
+		warriorHealth[i] = 10;
+		warriorOnGround[i] = false;
+		warriorX[i] = warriorSpawnX[i];
+		warriorY[i] = (11 * cell_size) + hud_height - 96 - (2 * cell_size);
+		warriorVelocityY[i] = 0;
+		warriorJumpTimer[i] = i * 8;
+		warriorFacing[i] = 1;
+		warriorAnimFrame[i] = 0;
 	}
 
 // movin direction
@@ -979,6 +1245,19 @@ int main()
 
 	Texture spriteFrames[80];
 	load_sprite_frames(spriteFrames, PlayerTexture);
+
+	Texture warriorTexture1;
+	Texture warriorTexture2;
+	Sprite warriorSprite1;
+	Sprite warriorSprite2;
+	if (!warriorTexture1.loadFromFile("Data/warrior_jump_1.png") ||
+		!warriorTexture2.loadFromFile("Data/warrior_jump_2.png"))
+	{
+		cerr << "Failed to load jumping warrior images." << endl;
+		return 1;
+	}
+	warriorSprite1.setTexture(warriorTexture1);
+	warriorSprite2.setTexture(warriorTexture2);
 
 	// creating level array
 	lvl = new char* [height];
@@ -1134,7 +1413,7 @@ int main()
 		}
 
 		bool level_restarted = false;
-		if (health <= 0)
+		if (health <= 0 || game_time_seconds <= 0)
 		{
 			level_restarted = true;
 			health = 10;
@@ -1162,6 +1441,7 @@ int main()
 			damage_cooldown = 0;
 			shoot_cooldown = 0;
 			whip_timer = 0;
+			whip_hit_this_swing = false;
 			gun_timer = 0;
 			throw_timer = 0;
 			gun_dir = 1;
@@ -1172,12 +1452,26 @@ int main()
 			throw_aerial = 0;
 			whip_dir = 1;
 			whip_crouching = 0;
+			for (int i = 0; i < max_jump_warriors; i++)
+			{
+				warriorSpawned[i] = false;
+				warriorActive[i] = false;
+				warriorHealth[i] = 10;
+				warriorOnGround[i] = false;
+				warriorX[i] = warriorSpawnX[i];
+				warriorY[i] = (11 * cell_size) + hud_height - 96 - (2 * cell_size);
+				warriorVelocityY[i] = 0;
+				warriorJumpTimer[i] = i * 8;
+				warriorFacing[i] = 1;
+				warriorAnimFrame[i] = 0;
+			}
 			q_was_down = Keyboard::isKeyPressed(Keyboard::Q);
 
 			for (int i = 0; i < max_bullets; i++)
 			{
 				bulletX[i] = 0;
 				bulletY[i] = 0;
+				bulletStartX[i] = 0;
 				bulletDir[i] = 1;
 				bulletActive[i] = false;
 			}
@@ -1206,6 +1500,12 @@ int main()
 		}
 		update_crumbling_blocks(lvl, crumbling_block_timers, onGround, player_x, player_y,
 			PlayerWidth, PlayerHeight, cell_size, hud_height, height, width);
+		update_jump_warriors(lvl, crumbling_block_timers, warriorSpawnFrame,
+			warriorSpawned, warriorActive, warriorHealth, warriorOnGround, warriorX, warriorY, warriorVelocityY,
+			warriorJumpTimer, warriorFacing, warriorAnimFrame,
+			damage_cooldown, health, player_x, player_y,
+			PlayerWidth, PlayerHeight, current_frame,
+			cell_size, hud_height, height, width);
 		show_jump(onGround, frame_index);
 		display_level(window, lvl, bgTex, bgSprite, blockTexture, blockSprite, steelTexture, steelSprite,
 			crumblingSprite, height, width, cell_size, hud_height, camera_x);
@@ -1223,7 +1523,7 @@ int main()
 			for (int i = 0; i < 3; i++)
 			{
 				current_weapon = (current_weapon + 1) % 3;
-				if ((current_weapon != 0 || magnum_ammo > 0) &&
+				if ((current_weapon != 1 || magnum_ammo > 0) &&
 					(current_weapon != 2 || grenades_left > 0))
 				{
 					break;
@@ -1254,7 +1554,16 @@ int main()
 		if (Keyboard::isKeyPressed(Keyboard::Space) && shoot_cooldown == 0 &&
 			health > 0 && !level_restarted)
 		{
-			if (current_weapon == 0 && magnum_ammo > 0)
+			if (current_weapon == 0 && whip_timer == 0)
+			{
+				// Remember the direction and if the player is crouching, they stay the same for the whole swing, done by fateh
+				whip_timer = whip_total_frames;
+				whip_dir = facing;
+				whip_crouching = crouch_held;
+				whip_hit_this_swing = false;
+				shoot_cooldown = 25;
+			}
+			else if (current_weapon == 1 && magnum_ammo > 0)
 			{
 				float bullet_h = (float)bulletTex.getSize().y;
 
@@ -1272,10 +1581,10 @@ int main()
 					gun_x = player_x - bulletTex.getSize().x;
 				}
 
-				spawn_bullet(bulletX, bulletY, bulletDir, bulletActive, gun_x, gun_y - bullet_h / 2, facing);
+				spawn_bullet(bulletX, bulletY, bulletStartX, bulletDir, bulletActive, gun_x, gun_y - bullet_h / 2, facing);
 				magnum_ammo = magnum_ammo - 1;
 				shoot_cooldown = 25;
-				gun_timer = 12;
+				gun_timer = 10;
 				gun_dir = facing;
 				gun_crouching = crouch_held;
 				gun_aerial = onGround ? 0 : 1;
@@ -1283,16 +1592,8 @@ int main()
 				// When the magnum is empty go to the whip, done by fateh
 				if (magnum_ammo == 0)
 				{
-					current_weapon = 1;
+					current_weapon = 0;
 				}
-			}
-			else if (current_weapon == 1 && whip_timer == 0)
-			{
-				// Remember the direction and if the player is crouching, they stay the same for the whole swing, done by fateh
-				whip_timer = whip_total_frames;
-				whip_dir = facing;
-				whip_crouching = crouch_held;
-				shoot_cooldown = 25;
 			}
 			else if (current_weapon == 2 && grenades_left > 0)
 			{
@@ -1312,11 +1613,37 @@ int main()
 			}
 		}
 
+		if (whip_timer > 0 && !whip_hit_this_swing)
+		{
+			const float whip_range = cell_size / 2.0f;
+			float whip_left = player_x - whip_range;
+			float whip_width = PlayerWidth + whip_range * 2.0f;
+			for (int enemy = 0; enemy < max_jump_warriors; enemy++)
+			{
+				float warrior_left = warriorX[enemy] - 21.0f;
+				if (warriorActive[enemy] &&
+					rectangles_overlap(whip_left, player_y, whip_width, PlayerHeight,
+						warrior_left, warriorY[enemy], 96.0f, 96.0f))
+				{
+					warriorHealth[enemy] -= whip_damage;
+					if (warriorHealth[enemy] <= 0)
+					{
+						warriorHealth[enemy] = 0;
+						warriorActive[enemy] = false;
+					}
+					whip_hit_this_swing = true;
+					break;
+				}
+			}
+		}
+
 		// Move the bullets and the grenades, done by fateh
-		update_bullets(lvl, bulletX, bulletY, bulletDir, bulletActive, bullet_speed, bulletTex,
-			cell_size, hud_height, height, width, camera_x);
+		update_bullets(lvl, bulletX, bulletY, bulletStartX, bulletDir, bulletActive,
+			bullet_speed, bulletTex, warriorActive, warriorHealth, warriorX, warriorY,
+			magnum_damage, cell_size, hud_height, height, width, camera_x);
 		update_grenades(lvl, grenadeX, grenadeY, grenadeVX, grenadeVY, grenadeState, grenadeTimer,
-			cell_size, hud_height, height, width);
+			warriorActive, warriorHealth, warriorX, warriorY, explosionTex,
+			grenade_damage, cell_size, hud_height, height, width);
 
 		// Normally the walking, standing or jumping picture is drawn, done by fateh
 		int draw_index = frame_index;
@@ -1346,7 +1673,7 @@ int main()
 		}
 		else if (gun_timer > 0)
 		{
-			int gun_step = gun_timer > 6 ? 0 : 1;
+			int gun_step = gun_timer > 5 ? 0 : 1;
 			draw_dir = gun_dir;
 
 			if (gun_aerial == 1)
@@ -1385,28 +1712,19 @@ int main()
 			}
 		}
 
-		PlayerSprite.setTexture(spriteFrames[draw_index], true);
+		PlayerSprite.setTexture(spriteFrames[draw_index]);
 		int frame_width = spriteFrames[draw_index].getSize().x;
-		int frame_height = spriteFrames[draw_index].getSize().y;
-		int sprite_origin_y = frame_height;
-		// The crouch frames have transparent padding below the character.
-		switch (draw_index)
-		{
-		case 8:
-		case 9:
-			sprite_origin_y = 27;
-			break;
-		case 10:
-		case 11:
-		case 12:
-			sprite_origin_y = 28;
-			break;
-		}
-		PlayerSprite.setOrigin(frame_width / 2.0f, static_cast<float>(sprite_origin_y));
+		int sprite_origin_y = get_sprite_feet_y(draw_index);
 		PlayerSprite.setScale(draw_dir * base_scale_x, base_scale_y);
-		PlayerSprite.setPosition(player_x + PlayerWidth / 2.0f - camera_x,
-			player_y + PlayerHeight);
+		PlayerSprite.setPosition(
+			player_x + PlayerWidth / 2.0f - camera_x -
+				(frame_width / 2.0f) * draw_dir * base_scale_x,
+			player_y + PlayerHeight - sprite_origin_y * base_scale_y);
 		window.draw(PlayerSprite);
+
+		draw_jump_warriors(window, warriorSprite1, warriorSprite2,
+			warriorActive, warriorX, warriorY, warriorAnimFrame,
+			warriorFacing, camera_x);
 
 		// Draw the bullets and grenades after the player, done by fateh
 		draw_bullets(window, bulletSprite, bulletTex, bulletX, bulletY, bulletDir, bulletActive, camera_x);
@@ -1429,8 +1747,8 @@ int main()
 		weapon_text[0] = 'Q';
 		weapon_text[1] = ':';
 		int_to_chars(magnum_ammo, weapon_text + 2);
-		weaponText[0].setString(weapon_text);
-		weaponText[1].setString("Q:INF");
+		weaponText[0].setString("Q:INF");
+		weaponText[1].setString(weapon_text);
 		int_to_chars(grenades_left, weapon_text + 2);
 		weaponText[2].setString(weapon_text);
 		for (int i = 0; i < 3; i++)
